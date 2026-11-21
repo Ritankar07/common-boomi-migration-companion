@@ -1,205 +1,322 @@
 # Full Workflow Guide — Common Boomi Migration Companion
 
-This walks through one migration wave end to end for any source platform,
-what to expect at each step, and how each command's output feeds the next.
+This guide walks through one migration wave end to end, for any source. It covers what each
+command does, what it writes and what you are asked. The example uses a webMethods package
+belonging to an "Order Management" project. Commands for the other sources are noted where
+they differ.
 
-## 1. Connect
+Before you start, complete [`SETUP-AND-EXECUTION.md`](SETUP-AND-EXECUTION.md): `.env`, prompt
+files enabled, and `python scripts/boomi_env_check.py --test-auth` passing.
 
-First, add your source artifacts to a subfolder under the right platform folder — see
-[`iib-source/README.md`](iib-source/README.md), [`webmethods-source/README.md`](webmethods-source/README.md),
-[`celigo-source/README.md`](celigo-source/README.md),
-[`tibco-source/README.md`](tibco-source/README.md), or — to build from a
-Technical Design Document — [`tdd-source/README.md`](tdd-source/README.md). There's no external repo to clone;
-the source lives inside this repo.
+---
+
+## 1. Connect the source
+
+You have two options.
+
+**Option A: copy the files in, then `/source-connect`.**
 
 ```
+mkdir -p webmethods-source/OrderPkg        # copy the complete package here
 /source-connect
 ```
 
-Choose the platform (IBM IIB / webMethods / Celigo / TIBCO / TDD), then the subfolder. This classifies
-every file into the platform's own artifact types and writes
-`.migration-staging/_inventory/repo-inventory.md`. Nothing is scored yet.
+**Option B: clone from Git with `/repo-connect`.** This is typical for microservices, but works
+for any source:
 
-## 2. Analyze and score
+```
+/repo-connect https://github.com/acme/order-service
+```
+
+- **The clone:** it is shallow and git-ignored, so the companion never commits another repo.
+  Origin, branch and **commit SHA** are recorded in `repo-source.json`.
+- **Authentication:** use your git credential helper, SSH key or `gh auth login`. A URL that
+  contains credentials is refused.
+- **Under the hood:** `python scripts/repo_connect.py --repo <url> [--branch b] [--source-type microservice] [--subdir path]`.
+  Refresh later with `--refresh --name <folder>`.
+
+**Both options then:**
+- show the source menu:
+  1. IBM IIB
+  2. webMethods
+  3. Celigo
+  4. TIBCO
+  5. TDD
+  6. Java / .NET / Python microservice
+- ask **whether this is part of a project, and its short name**, which becomes the output-folder
+  prefix. `output_layout.py suggest-short` proposes one (e.g. `OrderMgmt`), and you confirm or edit
+  it. A standalone interface gets no prefix;
+- classify every file and write `.migration-staging/_inventory/repo-inventory.md` and `session.json`.
+
+Each source folder's `README.md` describes the file layout it expects. Export **complete**
+packages / projects / applications. Cross-references are needed for a correct migration.
+
+## 2. Analyze
 
 ```
 /analyze
 ```
 
-Builds a `common_ir.IntegrationIR` per flow/service/integration, regardless of platform:
-- **IIB**: runs the existing `iib_msgflow_parser.py`/`iib_esql_parser.py`/
-  `iib_javacompute_scanner.py`/`iib_dfdl_parser.py`/`iib_scorer.py` (unchanged), wrapped by
-  `iib_ir_adapter.py`.
-- **webMethods**: `webmethods_parser.py` reads `manifest.v3`, walks every `flow.xml`
-  (MAP/INVOKE/BRANCH/LOOP/REPEAT/SEQUENCE/EXIT), and flags any `java.frag` for manual
-  review.
-- **TDD**: `tdd_parser.py` reads a Technical Design Document (`.md`/`.docx`/`.pdf`)
-  and builds the same IR from its integrations, flows, mappings, systems and contracts;
-  ambiguities become placeholders instead of guesses.
-- **TIBCO**: `tibco_parser.py` reads BW 5.x `*.process` / BW 6.x `*.bwp`, builds a call graph
-  (entry process = has a starter or nothing calls it), and flags Java activities, checkpoints,
-  unrecognised plugins and shared resources for the gap report.
-- **Celigo**: `celigo_parser.py` reads `integration.json`, every flow's export/import/router
-  structure, and scans JavaScript hooks for complexity signals — never auto-translating
-  them.
+Copilot runs the source's parser, saves the IR, and builds the gap report.
 
-Either way you get a single scored table (GREEN/AMBER/RED), with the specific rule that
-drove each score, written to `.migration-staging/_inventory/analysis-report.md`.
+| Source | Parser |
+|---|---|
+| IIB | `python scripts/iib_ir_adapter.py iib-source/OrderApp --outline` |
+| webMethods | `python scripts/webmethods_parser.py webmethods-source/OrderPkg --outline` |
+| Celigo | `python scripts/celigo_parser.py celigo-source/OrderSync --outline` |
+| TIBCO | `python scripts/tibco_parser.py tibco-source/OrderProject --outline` |
+| Microservice | `python scripts/microservice_parser.py microservice-source/order-service --outline` |
+| TDD | `python scripts/tdd_parser.py tdd-source/OrderPlatform` |
 
-If one item looks borderline, drill in first:
+What you get:
 
-```
-/feasibility-detail OrderProcessingFlow
-```
+- **An integration table.** One row per integration (a `MAIN_` process, not one per source
+  file), with GREEN / AMBER / RED and the reason. Microservice endpoints are numbered across the
+  repo.
+- **The consolidation.**
+  - Each integration is an entry point: a flow with an input node or trigger, a process with a
+    starter, a flow with a schedule or webhook, or an endpoint / job / listener.
+  - Callees used by only one integration are folded into it.
+  - Logic shared by 2+ integrations becomes a `Common_` subprocess.
+- **The outline.** A readable step tree per flow, in execution order, with branch, loop, retry
+  and error paths. This is the source picture that the design starts from.
+- **Field-level mappings** taken from the source (ESQL `SET`, webMethods `MAPCOPY` / `MAPSET` /
+  transformers, Celigo mapping fields / lists / v2, TIBCO input bindings, MapStruct / AutoMapper
+  / setters, TDD tables / Excel sheets).
+- **The gap report** (`.migration-staging/<plan-key>/MigrationPlan/gap-report.md`), produced by
+  `coverage_verifier.py gaps`:
+  - **BLOCKER:** core logic unknown, so the integration won't be built;
+  - **PLACEHOLDER:** a connection or environment value;
+  - **REVIEW:** needs your acceptance;
+  - each integration is BUILDABLE / REVIEW / BLOCKED.
 
-## 3. Select a wave
+Copilot also reads the source itself and adds anything the static parser missed. It says so
+openly and never quietly reclassifies a gap.
+
+To drill into one integration: `/feasibility-detail MAIN_CreateOrder`.
+
+## 3. Select the wave
 
 ```
 /select-flows
 ```
 
-Pick items for this wave — start with GREEN for wave 1. You must type **`YES MIGRATE`**
-before the tool proceeds.
+Choose by name, number, range (`1-4`), controller / service, or score (`ALL GREEN`,
+`GREEN AND AMBER`, `ALL except RED`). AMBER and RED items have their risks restated. Type
+**`YES MIGRATE`** to continue.
 
-## 4. Generate the blueprint
+## 4. Plan
 
 ```
 /migration-plan
 ```
 
-(Renamed from the original `/plan`.) Produces a full blueprint per item: component-by-component
-mapping, transformation-logic translation, HTTP Client vs REST Client connector selection,
-custom-logic (JavaCompute/Java service/JS hook) classification, error-handling plan,
-listener/API architecture plan (Passthrough-Start subprocess + isolated audit branches) for
-anything that's a listener/API process, API Service Component specifics for API processes,
-and a placeholder plan for every configuration value the source doesn't provide. Review it
-carefully — this is the last checkpoint before anything is generated. Type
-**`APPROVE PLAN`** to proceed.
+1. **One round of questions.** Everything that is missing is asked in one batch, never guessed:
+   - **Handlers:** if `ERROR_HANDLER_MODE` / `AUDIT_HANDLER_MODE` are blank, does the project
+     have a common error / audit handler? If so, give the Process Route component ID, the route
+     key(s) and the properties the handlers read. If not, `[PLACEHOLDER]` Notify slots are used.
+     Copilot then runs `handler_config.py verify`, which pulls the Process Route and checks the
+     keys, or `freeze`, and writes `handlers.json`.
+   - **Blockers:** the specific information each gap needs. Answers are recorded with
+     `build_readiness.py resolve --gap <id> --answer "..."`. Anything unanswered stays BLOCKED.
+   - **Review items:** accept each one (`build_readiness.py accept --integration MAIN_x`) or
+     correct it.
+   - **Project-wide gaps:** which integrations they apply to.
+   - **Design facts** where they matter: volumes, idempotency key, ordering, SLA, and whether a
+     failure should fail the execution or continue.
+2. **The design.** It is produced from Boomi's perspective and follows
+   [`.github/boomi-production-standards.md`](.github/boomi-production-standards.md):
+   - a thin `LISTENER_` for API / listener triggers;
+   - one `MAIN_` holding all the logic, with the AUDIT START / END / ERROR and ERROR HANDLER
+     slots;
+   - `Common_` subprocesses for shared logic;
+   - connector-level retries, Decision + Exception for business rules, one Map per input
+     message, idempotency and paging;
+   - every redesign stated with its reason.
+3. **The coverage check.** Every source step, mapping, connection and contract is mapped to a
+   Boomi component or explicitly merged / dropped / blocked with a reason.
+   `python scripts/coverage_verifier.py check --flow-name <plan-key>` must **PASS** before the
+   plan is shown.
+4. **The blueprints.** One per interface (`blueprint-<MAIN_x>.md` in staging) with:
+   - readiness;
+   - process structure;
+   - error, audit and handler plan;
+   - non-functional design;
+   - the shape-by-shape mapping;
+   - the source coverage table;
+   - the placeholder plan.
 
-## 5. Migrate — generate, push, resolve dependencies, validate
+Type **`APPROVE PLAN`**. This approves building the BUILDABLE and accepted components. Blocked
+ones stay listed until you supply what they need.
+
+## 5. Migrate
 
 ```
-/migrate OrderProcessingFlow
+/migrate
 ```
 
-This is the one command that does the most work, and it runs to completion automatically
-once approved — it does not stop to ask for confirmation after every component:
+`/migrate` runs to completion without stopping to ask:
 
-1. Generates each component's XML locally, writing dependency references as
-   `{{component:<name>}}` tokens rather than guessed IDs.
-2. Fills any missing configuration with a tracked placeholder
-   (`<PLACEHOLDER_API_URL>` etc.) via `placeholder_registry.py` — never blocks on a missing
-   value it can placeholder instead.
-3. Runs `dependency_resolver.py`, which topologically sorts components, pushes leaves
-   (connections, profiles, maps) before the processes that reference them, substitutes each
-   dependency's **real** componentId into dependents just before they're pushed, and
-   reuses an existing componentId from a prior run instead of re-creating it.
-4. **Automatically validates** — no separate command needed — via `migration_validator.py`,
-   checking component completeness, reference resolution, and process structure (error
-   handling present, audit branch present for listener/API processes).
-5. Prints the validation report and the placeholder report together.
-
-If everything came back clean, you're done with this step. If the report flags a gap,
-that's what step 6 is for.
-
-## 6. Fix anything flagged, explicitly
+0. **Step 0: output folders.** `python scripts/output_layout.py step0 --plan-key OrderMgmt`
+   creates `migration-output/OrderMgmt_CreateOrder/`, `OrderMgmt_ShipOrder/` and so on, plus
+   `OrderMgmt_Shared/` when there are shared components. Each folder gets `processes/`,
+   `connections/`, `profiles/`, `maps/`, `properties/`, `MigrationPlan/`, `TestCases/`,
+   `Documentations/` and `logs/`. Nothing existed under `migration-output/` before this step.
+1. **Generate** each component locally, in dependency order:
+   - references to other components are `{{component:<name>}}` tokens, never guessed IDs;
+   - connection / environment values come from `placeholder_registry.record(...)`;
+   - handler slots come from `handler_config.render_handler_block(...)`.
+2. **Quality gate:** `process_quality.py` checks every process (Try/Catch, audit and handler
+   slots, wired paths, valid Stops and Process Route references, no skeleton / TODO content, no
+   secrets). A failing process is fixed within the approved design or left out and reported.
+   It is never pushed.
+3. **Push** with `dependency_resolver.py`, the shared folder first and then each interface.
+   Real componentIds are substituted into dependents just before they are pushed, including
+   across folders.
+4. **Validate** with `migration_validator.py` for each folder. The report is saved to
+   `logs/validation-report.md` and covers:
+   - components;
+   - references;
+   - process checks;
+   - placeholders;
+   - not-built (blocked) integrations;
+   - a report-only source-coverage section.
 
 ```
-/push OrderProcessingFlow
+Migration Validation
+====================
+Status: PASSED WITH WARNINGS
+Components:   Created 6 · Expected 6 · Missing 0
+References:   Valid 9 · Broken 0
+Not Built:    Blocked 1 (MAIN_Stream — gap Gxxxxxx)
+Processes:    Valid 3 · Warnings 1 · Errors 0
+Warnings:
+  - MAIN_CreateOrder: AUDIT START is a placeholder Notify — replace with the common audit handler when available
+  - CONN_ERP password uses placeholder value
+Overall Status: PASSED WITH WARNINGS
 ```
 
-`/push` always shows a menu first: push all pending, new-only, changed-only, or a specific
-component by name — it never assumes scope. This is the one command that's explicitly
-opt-in; `/migrate` already handled the happy path automatically, going through the same
-dependency-aware resolver so tokens are substituted correctly here too.
+## 6. Re-push (only if needed)
+
+```
+/push OrderMgmt_CreateOrder
+```
+
+A menu offers: all pending / new only / changed only / one component / cancel. It uses the same
+dependency resolver and quality gate.
 
 ## 7. Deploy
 
 ```
-/deploy OrderProcessingFlow --env stg
+/deploy OrderMgmt_CreateOrder --env stg
 ```
 
-Deploy packages and promotes to STG first; PROD requires a confirmed STG run in the same
-session, and a check that no unresolved placeholder credential is being deployed. Deployment
-status is polled, not assumed from the initial API response.
+STG comes first. PROD requires a confirmed STG run in the same session.
+
+- **Handler check:** the common handler Process Route and its subprocesses must already be
+  deployed in the target environment. Process Route participants are not bundled with the
+  parent, and the companion never deploys them on the project's behalf.
+- **Placeholder check:** remaining placeholder credentials or handler slots give a warning
+  before STG and block PROD unless you confirm.
+- **Status:** deployment status is polled, not assumed.
 
 ## 8. Test and document
 
 ```
-/unittest OrderProcessingFlow
-/document OrderProcessingFlow --confluence
+/unittest OrderMgmt_CreateOrder
+/document OrderMgmt_CreateOrder --confluence
 ```
 
-Test cases are derived from the blueprint's logic branches (per platform: IIB
-`IF`/`CASE`/`FOR`/`THROW`, webMethods `BRANCH`/`LOOP`/`REPEAT`/`SEQUENCE`/`EXIT`, Celigo
-router/branch/JS-hook conditions), plus a dedicated test for any Passthrough-Start
-subprocess so business logic can be tested in Boomi Test Mode independent of the listener.
-Documentation (TDD, mapping spec, migration report) goes to
-`migration-output/OrderMgmt_OrderProcessing/Documentations/`, test cases to `TestCases/`, and
-optionally to Confluence.
+`/unittest` produces:
+- test cases from every logic branch in the source;
+- AUDIT START / END / ERROR and ERROR HANDLER assertions;
+- one negative test per Try/Catch;
+- a Test mode checklist for each Passthrough `MAIN_`.
+
+For API integrations it also writes `api.json`, plus positive / negative / edge test data, and
+builds a Postman v2.1 collection:
+`python scripts/export_postman.py --folder migration-output/<folder>/TestCases/<Interface>_API_<Verb>_<Resource>/`.
+
+`/document` writes the as-built TDD, mapping spec and migration report to `Documentations/`,
+and optionally to Confluence.
 
 ## If something breaks
 
 ```
-/debug OrderProcessingFlow --execution-id <id>
+/debug OrderMgmt_CreateOrder --execution-id <id>
 ```
 
-Pulls the execution record, maps the failing shape back to the originating source
-construct using the blueprint, and applies the BOOMI_THINKING framework (Boundary /
-Original intent / Observed-vs-expected / Mapping / Infra) to propose a fix — including
-checking whether a placeholder value is still in place where a real one is now needed.
+`/debug` pulls the execution record and maps the failing shape back to its source construct
+through the blueprint. It applies the BOOMI_THINKING framework and logs the diagnosis to
+`logs/debug-log.md`.
 
-## If a script itself fails
+If a **script** fails, Copilot may fix the script itself, never credentials, gates, scoring or
+validation rules. It logs the fix to `.activity-log/script-fixes.md` and retries. After one
+failed fix attempt it stops and reports.
 
-Any command in this workflow can hit a script-level bug rather than a migration problem.
-Per `.github/copilot-instructions.md`, Copilot is expected to diagnose and fix the script
-itself (never the credentials, the human gates, the scoring rubric, or validation logic),
-log the fix to `.activity-log/script-fixes.md`, and retry — rather than just handing you a
-traceback. If it can't resolve it after one fix attempt, it stops and reports rather than
-guessing further.
+---
 
-## Common patterns per platform
+## Source-specific tips
 
-- **IIB simple pass-through**: `HTTPInput → Compute (SET only) → HTTPRequest`. Almost
-  always GREEN — a single Map Shape does the work.
-- **IIB routing gateway**: `MQInput → Filter/RouteToLabel → multiple MQOutput`.
-  GREEN-to-AMBER; becomes a Decision or Route Shape fan-out.
-- **webMethods branch-heavy service**: a `FLOW` service with `BRANCH`/`SEQUENCE`/`EXIT` for
-  multiple order types. AMBER by default (orchestration + transactions dimensions) —
-  becomes a Decision-shape fan-out with Try/Catch per branch.
-- **webMethods Java service**: always flagged for manual review (`transformation` dimension
-  AMBER minimum) — port the algorithm, not the pipeline APIs.
-- **Celigo simple sync flow**: schedule-triggered export → import with straight field
-  mappings. Usually GREEN.
-- **Celigo flow with JavaScript hook**: any hook with loops, async calls, or `try/catch`
-  patterns is flagged RED for the `transformation` dimension — never auto-translated.
-- **Any platform, batch/aggregate logic** (IIB `Collector`/`Aggregate`, webMethods complex
-  `LOOP` with external state, Celigo delta/paging logic): treat as RED by default; these
-  rarely have a clean 1:1 Boomi equivalent and usually need a redesigned approach rather
-  than a literal port.
+**IIB / ACE**
+- Point the adapter at the whole application, not a single flow. Subflows used by several flows
+  become `Common_` subprocesses.
+- ESQL `SET` statements become Map lines. IF / Filter / RouteToLabel become Decision / Route,
+  and THROW becomes an Exception.
+- A Compute node whose ESQL module is missing is a BLOCKER, so include all `.esql` files.
+- JavaCompute with external I/O is REVIEW: the Java code is ported as connector operations plus
+  Groovy.
 
-## Production build rules (all sources)
+**webMethods**
+- One `MAIN_` per entry service. Single-use callee flows are folded in, so 20 called flows still
+  give one process.
+- Adapter services become connector operations. Java services become Groovy (REVIEW).
+  WmPublic built-ins become native map functions or shapes.
+- An entry service that no trigger or web-service descriptor references, and that isn't a startup
+  service, has an **unknown trigger** (BLOCKER). Say how it is started.
+- An INVOKE of a service in another package is a BLOCKER until you add that package or tell
+  `/migration-plan` how the call is replaced (for example, by an existing Boomi process).
 
-- Every process is designed to `.github/boomi-production-standards.md`: `LISTENER_` / `MAIN_` /
-  `Common_` structure, Try/Catch on every process, metadata-only audit at START / END / ERROR,
-  and the error handler on the catch path.
-- Common error and audit handlers come from `.env` (Process Route) or become `[PLACEHOLDER]`
-  Notify slots. `/migration-plan` asks when they aren't configured.
-- `/analyze` classifies every gap. Missing **values** become placeholders. Missing **logic**
-  makes the integration BLOCKED: it is reported, never built as a skeleton. `/migration-plan`
-  asks for the missing information in one batch before designing.
-- `process_quality.py` refuses to push a process that falls short of the standard.
+**Celigo**
+- Export complete integrations, including scripts. A missing hook script is a BLOCKER.
+- A flow with no schedule, no webhook source and no preceding flow has an unknown trigger.
+- Lookups become map functions or a Cross Reference. Delta exports become `lastsuccessful` date
+  parameters. `proceedOnFailure` becomes a per-document Try/Catch path.
 
-## Microservices and repositories
+**TIBCO** (draft mapping)
+- A mapper with no input bindings in the export is a BLOCKER, so re-export with bindings.
+- Checkpoints / XA need an agreed recovery design.
+- Call Process targets outside the project are BLOCKERS.
 
-Java / .NET / Python services can be copied into `microservice-source/` (`/source-connect`, then
-choose 6) or cloned from Git (`/repo-connect`). `microservice_parser.py` finds every endpoint,
-scheduled job and message listener, follows the code each one reaches, and proposes one `MAIN_`
-per entry point, `Common_` candidates and an API Service Component per controller. Copilot also
-reads the code with `@workspace`. The same gap, plan and quality-gate rules apply.
+**Java / .NET / Python microservices**
+- One `MAIN_` per endpoint, job or listener. A controller's endpoints form one API Service
+  Component.
+- WebSocket / SSE, ML inference, session state and OS calls are RED (BLOCKER until redesigned).
+- Request / response types missing from the repo, unnamed HTTP target systems, and logic in
+  external libraries are BLOCKERS.
+- Health endpoints are usually dropped. Hard-coded secrets are reported by location (never
+  echoed); rotate them.
 
-## Output folders
+**TDD**
+- Start from `templates/tdd-input-template.md`, using `Integration:` / `Common:` headings,
+  numbered process steps and a mapping table, or an Excel / CSV sheet named after the integration.
+- Ambiguous steps, missing triggers, systems, schemas or mapping rules are BLOCKERS.
+- Markdown and Word parse most reliably. PDF structure is reconstructed and flagged for
+  verification.
+- `/document` produces the as-built TDD, including any deviations from the source TDD.
 
-Nothing appears under `migration-output/` before `/migrate`. Step 0 creates
-`<ProjectShort>_<Interface>/` per approved interface, plus `<ProjectShort>_Shared/` when needed.
-Analysis and plan files live in `.migration-staging/` until then.
+---
+
+## Where things live
+
+| What | Where |
+|---|---|
+| Session (source, project, short name, repo commit) | `.migration-staging/_inventory/session.json` |
+| Inventory, analysis report, selection | `.migration-staging/_inventory/` |
+| IR, coverage, readiness, gap report, handlers, blueprints | `.migration-staging/<plan-key>/MigrationPlan/` (copied into each interface folder at Step 0) |
+| Generated components | `migration-output/<ProjectShort>_<Interface>/{processes,connections,profiles,maps,properties}/` |
+| Shared components | `migration-output/<ProjectShort>_Shared/` |
+| Registry, placeholders, project metadata | `migration-output/<folder>/MigrationPlan/` |
+| Validation report, generation summary, deploy / debug logs, activity | `migration-output/<folder>/logs/` |
+| Tests and Postman collections | `migration-output/<folder>/TestCases/` |
+| Documentation | `migration-output/<folder>/Documentations/` |

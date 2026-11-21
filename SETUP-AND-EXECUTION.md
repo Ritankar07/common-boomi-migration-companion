@@ -7,8 +7,11 @@
   built for GitHub Copilot, not Claude Code; nothing here requires Claude Code or the Claude
   plugin system
 - A Boomi AtomSphere account with API access (username + API token, not a login password)
-- Source artifacts (or exports) from whichever of IBM IIB/ACE, IBM webMethods, Celigo
-  integrator.io, TIBCO BusinessWorks — or a Technical Design Document you're building from — there's no external repo to connect to; see step 6
+- Source artifacts (or exports) from IBM IIB/ACE, IBM webMethods, Celigo integrator.io, TIBCO
+  BusinessWorks or a Java / .NET / Python microservice, or a Technical Design Document to build
+  from. They are copied into this repo, or cloned with `/repo-connect` (see step 6)
+- For `/repo-connect` only: `git` (and optionally the `gh` CLI, used as a fallback), already
+  authenticated through a credential helper, SSH key or `gh auth login`
 
 ## 1. Install dependencies
 
@@ -16,8 +19,9 @@
 pip install requests python-dotenv lxml openpyxl pypdf   # openpyxl: Excel mapping files, pypdf: PDF fallback (pdftotext preferred)
 ```
 
-`lxml` is required (not just `xml.etree`) because the IIB msgflow/DFDL parsers and the
-webMethods `flow.xml` parser need proper namespace-aware XPath handling.
+`lxml` is required (not just `xml.etree`) because the IIB msgflow / DFDL parsers, the
+webMethods and TIBCO parsers, the handler configuration and the process quality gate all need
+namespace-aware XML handling.
 
 ## 2. Clone and open
 
@@ -39,8 +43,8 @@ Fill in:
   `BOOMI_TEST_ATOM_ID` — required before `/migrate`/`/push`/`/deploy`
 - `CONFLUENCE_*` — only needed for `/document --confluence`
 
-There's no source-path variable to configure — each source platform's artifacts live
-inside this repo, selected per-session with `/source-connect` (see step 6).
+There's no source-path variable to configure. Each source platform's artifacts live inside
+this repo and are selected per session with `/source-connect` or `/repo-connect` (see step 6).
 
 Verify:
 
@@ -149,11 +153,23 @@ Then:
 /analyze
 ```
 
-`/source-connect` will ask which platform and which subfolder. Review the scored inventory
-before selecting anything for migration — this is read-only against the source and writes
-nothing to Boomi, so it's safe to run repeatedly. You can analyze multiple sources across
-platforms in the same session by re-running `/source-connect` with a different platform and
-subfolder.
+To clone instead of copying, run `/repo-connect <git-url>` in Copilot Chat. It continues like
+`/source-connect`.
+
+`/source-connect` asks:
+- which platform and which subfolder;
+- whether the source is part of a project, and the project's **short name** (e.g. `OrderMgmt`),
+  which becomes the prefix of the output folders. A standalone interface gets no prefix.
+
+`/analyze` then writes the scored inventory and the gap report to `.migration-staging/`.
+Review them before selecting anything for migration.
+
+This is read-only against the source and writes nothing to Boomi, so it's safe to run
+repeatedly. `migration-output/` stays empty (only `.gitkeep`) until `/migrate` Step 0 creates the
+interface folders. You can analyze several sources across platforms in the same session by
+re-running `/source-connect` with a different platform and subfolder.
+
+The end-to-end walkthrough is in [`GUIDE.md`](GUIDE.md).
 
 ## Troubleshooting
 
@@ -161,9 +177,14 @@ subfolder.
 |---|---|
 | `/` shows no commands in Copilot Chat | Prompt files setting not enabled, VS Code not restarted, or the files ended up in `.github/copilot/prompts/` instead of the correct `.github/prompts/` |
 | `boomi_env_check.py --test-auth` fails with HTTP 401/403 | Wrong `BOOMI_USERNAME`/`BOOMI_API_TOKEN`, or token doesn't have API access enabled for the account |
-| `iib_msgflow_parser.py` reports many `unrecognized-type` nodes | Custom/vendor IIB nodes not in the canonical mapping table — add them to `NODE_TYPE_TO_BOOMI` in `scripts/iib_msgflow_parser.py` and to the conversion table in `.github/copilot-instructions.md` |
+| `iib_msgflow_parser.py` reports many `unrecognized-type` nodes | Custom/vendor IIB nodes not in the canonical mapping table — add them to `NODE_TYPE_TO_BOOMI` in `scripts/iib_msgflow_parser.py` and to the conversion table in `.github/sources/iib.md` |
 | `webmethods_parser.py` finds no `flow.xml`/`java.frag` | Confirm the subfolder is a complete package directory (`manifest.v3` at its root, `ns/` tree beneath it), not a partial file selection |
-| `celigo_parser.py` reports "No flow JSON files found" | Confirm the integration export used the expected layout — `flows/*.json` directly under the subfolder, or `integrations/<id>/flows/*.json` |
+| `celigo_parser.py` reports "No flow JSON files found" | Flow definitions must sit in a folder named `flows/` (at any depth under the subfolder, e.g. `integrations/<id>/flows/*.json`). Check the export is complete |
+| `/repo-connect` refuses with "The repository URL contains credentials" | Intentional. Remove the user name / token from the URL and authenticate with your git credential helper, SSH key or `gh auth login` |
+| `/repo-connect` fails with "gh fallback also failed" | Both `git clone` and `gh repo clone` failed: check network access to the Git host, the branch name and your authentication. Or copy the code in and use `/source-connect` |
+| `migration-output/<folder>/ does not exist yet` | Expected before `/migrate`. Analysis and plan files live in `.migration-staging/<plan-key>/MigrationPlan/`; interface folders are created only by `/migrate` Step 0 |
+| `coverage_verifier.py check` reports FAIL | A source step, mapping, connection or contract isn't mapped to a Boomi component or given a merged / native / dropped / blocked disposition. `/migration-plan` fixes the design before showing the plan |
+| An integration is BLOCKED in the gap report | Its core logic is unknown (trigger, system, data contract, a step's behaviour, mapping rules, a missing called service). Supply the information at `/migration-plan`; it is never built as a skeleton |
 | `/migrate` reports components stuck in `blocked` | A dependency cycle, or a `{{component:X}}` token referencing a component not in this run — fix the blueprint via `/migration-plan`, don't hand-edit the token |
 | `/deploy --env prod` refuses to run | STG deployment for that item hasn't been confirmed successful in the current session, or an unresolved placeholder credential was found — both intentional |
 | `[QUALITY GATE] <process> not pushed` | `process_quality.py` found a production defect (missing Try/Catch, audit or handler slot, unwired path, skeleton, secret). Fix the process XML and re-run `/push`; never remove the error handling or audit slots to pass the gate |
