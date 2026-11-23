@@ -1,5 +1,8 @@
 ---
+name: debug
 description: "Fetch execution logs and diagnose a failed run"
+agent: agent
+argument-hint: "<flow-name> [--execution-id <id>]"
 ---
 
 # /debug <flow-name> [--execution-id <id>]

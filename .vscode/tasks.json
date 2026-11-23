@@ -1,0 +1,29 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Boomi companion: check environment",
+      "type": "shell",
+      "command": "python",
+      "args": ["scripts/setup_environment.py"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Boomi companion: set up / repair environment",
+      "type": "shell",
+      "command": "python",
+      "args": ["scripts/setup_environment.py", "--fix"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    },
+    {
+      "label": "Boomi companion: test Boomi connection",
+      "type": "shell",
+      "command": "python",
+      "args": ["scripts/setup_environment.py", "--test-auth"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "problemMatcher": []
+    }
+  ]
+}

@@ -1,5 +1,8 @@
 ---
+name: migrate
 description: "Identify components and dependencies, create and push them in resolved order, then automatically validate the migration"
+agent: agent
+argument-hint: "<name>"
 ---
 
 # /migrate <name>

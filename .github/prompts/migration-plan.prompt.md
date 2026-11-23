@@ -1,5 +1,7 @@
 ---
+name: migration-plan
 description: "Generate the full migration blueprint for selected flows/services/integrations; requires APPROVE PLAN"
+agent: agent
 ---
 
 # /migration-plan

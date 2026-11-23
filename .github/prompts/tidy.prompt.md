@@ -1,5 +1,7 @@
 ---
+name: tidy
 description: "Clean up workspace artifacts"
+agent: agent
 ---
 
 # /tidy
@@ -22,3 +24,5 @@ touching approved blueprints, pushed component records, or documentation.
 ## Notes
 - This command never touches anything already pushed/deployed to Boomi — local workspace
   cleanup only.
+- It never touches the environment: `.venv/`, `.env`, `.vscode/`, `.github/` (prompts, skills,
+  instructions) or `requirements.txt`. Environment problems are for `/setup-environment`.

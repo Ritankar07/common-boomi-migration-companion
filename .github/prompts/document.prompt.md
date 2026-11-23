@@ -1,5 +1,8 @@
 ---
+name: document
 description: "Generate TDD, mapping spec, and migration report (Markdown or Confluence)"
+agent: agent
+argument-hint: "<flow-name> [--confluence]"
 ---
 
 # /document <flow-name> [--confluence]

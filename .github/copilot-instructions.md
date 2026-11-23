@@ -24,6 +24,18 @@ ERROR (metadata only), common handlers through a Process Route (or placeholder N
 idempotency, volumes and process options decided on purpose. A process is **never** generated as
 a skeleton: if core logic is unknown, the integration is reported as BLOCKED with its gaps.
 
+## Running in VS Code (environment)
+
+- Every slash command runs in **Agent** mode and executes the scripts in the integrated
+  terminal. Run them from the workspace root with the workspace virtual environment: `python`
+  when `.venv` is active, otherwise `.venv\Scripts\python` (Windows) or `.venv/bin/python`.
+- If a script fails with `ModuleNotFoundError`, or `python` is not found, or the user asks to set
+  up or verify the workspace, use the **`/setup-environment`** skill
+  (`.github/skills/setup-environment/SKILL.md`, script `scripts/setup_environment.py`) before
+  anything else. It is not a script bug, so don't "self-correct" the failing script for it.
+- `.env` holds the credentials and is edited only by the user. Never read its values into chat,
+  print them, or ask the user to paste them.
+
 ## Source Platform Selection
 
 Every source's artifacts live inside this repo, under that platform's own top-level folder.
@@ -352,6 +364,9 @@ migration-output/
   unnecessarily.
 
 ## Self-Correcting Scripts
+
+(Environment problems such as a missing package, a missing `.venv` or a missing `.env` are
+handled by `/setup-environment`, not by editing scripts.)
 
 If any invocation of a script under `scripts/` fails — a traceback, a non-zero exit code
 that isn't an expected "nothing to do" result, or output that's structurally wrong (e.g.

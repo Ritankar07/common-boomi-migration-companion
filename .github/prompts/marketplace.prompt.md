@@ -1,5 +1,8 @@
 ---
+name: marketplace
 description: "Search Boomi Marketplace before hand-migrating a connector/integration pattern"
+agent: agent
+argument-hint: "<search term>"
 ---
 
 # /marketplace <search term>

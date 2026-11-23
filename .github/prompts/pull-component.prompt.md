@@ -1,5 +1,8 @@
 ---
+name: pull-component
 description: "Pull an existing AtomSphere component for modification"
+agent: agent
+argument-hint: "<component-id-or-name>"
 ---
 
 # /pull-component <component-id-or-name>

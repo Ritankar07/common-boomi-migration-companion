@@ -1,5 +1,8 @@
 ---
+name: source-connect
 description: "Select a source platform (IBM IIB, webMethods, Celigo, TIBCO, Java/.NET/Python microservice, or a TDD) and a subfolder to migrate from / build from"
+agent: agent
+argument-hint: "[subfolder-path]"
 ---
 
 # /source-connect [subfolder-path]

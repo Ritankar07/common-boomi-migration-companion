@@ -1,5 +1,7 @@
 ---
+name: sync-references
 description: "Refresh the local copy of official Boomi reference material"
+agent: agent
 ---
 
 # /sync-references

@@ -1,0 +1,7 @@
+# Python packages for the Common Boomi Migration Companion scripts.
+# Install into the workspace virtual environment:  python scripts/setup_environment.py --fix
+requests          # Boomi AtomSphere and Confluence REST calls
+python-dotenv     # loads .env
+lxml              # namespace-aware XML (IIB / webMethods / TIBCO parsers, handler config, quality gate)
+openpyxl          # TDD input: Excel data-mapping files
+pypdf             # TDD input: PDF fallback (pdftotext from poppler is used first when installed)

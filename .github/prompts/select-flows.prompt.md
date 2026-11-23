@@ -1,5 +1,7 @@
 ---
+name: select-flows
 description: "Architect selects which scored flows to migrate now; requires YES MIGRATE"
+agent: agent
 ---
 
 # /select-flows

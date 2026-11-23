@@ -1,5 +1,8 @@
 ---
+name: push
 description: "Explicitly push components not yet in Boomi, or changed since their last push — always with a choice of scope"
+agent: agent
+argument-hint: "[flow-name] [component-name]"
 ---
 
 # /push [flow-name] [component-name]

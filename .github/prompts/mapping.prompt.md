@@ -1,5 +1,8 @@
 ---
+name: mapping
 description: "Build or fix a single Boomi Map component from source transformation logic (ESQL/JavaCompute, FLOW MAP/Java, or Celigo mapping/JS)"
+agent: agent
+argument-hint: "<name> [component-name]"
 ---
 
 # /mapping <name> [component-name]

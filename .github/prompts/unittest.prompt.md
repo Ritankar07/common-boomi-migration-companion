@@ -1,5 +1,8 @@
 ---
+name: unittest
 description: "Generate test cases and a Boomi Test mode checklist for a migrated flow/service/integration"
+agent: agent
+argument-hint: "<flow-name>"
 ---
 
 # /unittest <flow-name>

@@ -5,8 +5,10 @@ command does, what it writes and what you are asked. The example uses a webMetho
 belonging to an "Order Management" project. Commands for the other sources are noted where
 they differ.
 
-Before you start, complete [`SETUP-AND-EXECUTION.md`](SETUP-AND-EXECUTION.md): `.env`, prompt
-files enabled, and `python scripts/boomi_env_check.py --test-auth` passing.
+Before you start, complete [`SETUP-AND-EXECUTION.md`](SETUP-AND-EXECUTION.md). The short
+version: open the workspace in VS Code, switch Copilot Chat to **Agent** mode, and run
+`/setup-environment` until it reports READY with the Boomi connection test passing. Run every
+command below in Agent mode.
 
 ---
 

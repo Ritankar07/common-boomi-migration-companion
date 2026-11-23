@@ -1,5 +1,7 @@
 ---
+name: analyze
 description: "Parse all source artifacts for the connected platform and score GREEN/AMBER/RED via the common IR"
+agent: agent
 ---
 
 # /analyze

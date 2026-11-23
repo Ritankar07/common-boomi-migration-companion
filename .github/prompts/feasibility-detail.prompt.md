@@ -1,5 +1,8 @@
 ---
+name: feasibility-detail
 description: "Deeper re-assessment of a single flow/service/integration beyond the /analyze summary score"
+agent: agent
+argument-hint: "<name>"
 ---
 
 # /feasibility-detail <name>

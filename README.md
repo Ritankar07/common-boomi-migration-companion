@@ -6,7 +6,7 @@
 > - Java / .NET / Python microservices;
 > - a **Technical Design Document** (TDD), when there is no legacy code.
 >
-> Built for the LTM Interop Team / Center for Enablement.
+> Built for the LTM Interop Team / Center for Enablement. Repository / folder
 > name: `common-boomi-migration-companion`.
 
 It is a single framework, not one tool per platform. Each source has its own parser. Everything
@@ -19,8 +19,12 @@ after parsing is shared:
 - automatic validation;
 - documentation.
 
-It runs entirely on GitHub Copilot's own customisation features:
+It runs entirely on GitHub Copilot's own customisation features in VS Code (Copilot Chat,
+Agent mode):
 - prompt files in `.github/prompts/` (the slash commands);
+- the `/setup-environment` Agent Skill in `.github/skills/`, which checks and sets up the
+  workspace;
+- workspace settings, recommended extensions and tasks in `.vscode/`;
 - custom instructions in `.github/copilot-instructions.md`;
 - per-source guides in `.github/sources/`;
 - the design standard in `.github/boomi-production-standards.md`.
@@ -159,8 +163,12 @@ The authoritative mapping specification for IIB, webMethods and Celigo is
 
 ## Slash commands
 
+All commands run in Copilot Chat with **Agent** selected. Text after a command is passed as
+its arguments (e.g. `/deploy OrderMgmt_CreateOrder --env stg`).
+
 | Command | Purpose |
 |---|---|
+| `/setup-environment` | Check and set up Python, `.venv` and packages, `.env` and handler settings, VS Code settings, prompt files and skills; optional Boomi connection test. Reports READY / NOT READY |
 | `/source-connect` | Pick a source platform and subfolder. Confirms the project and short name for output-folder prefixes |
 | `/repo-connect` | Clone a Git repo (or copy a local checkout) into the platform's source folder: shallow, git-ignored, commit SHA recorded. Then continues like `/source-connect` |
 | `/analyze` | Parse into the IR, score each integration, write the outline and the gap report |
@@ -290,28 +298,26 @@ migration-output/
 
 ## Quick start
 
+You need VS Code (current release) with GitHub Copilot, and Python 3.10+.
+
+1. Open the workspace root in VS Code (`code .` or **File → Open Folder…**) and choose
+   **Trust** when asked.
+2. Install the recommended extensions when prompted: GitHub Copilot Chat, Python, Pylance.
+3. Open Copilot Chat, switch the mode to **Agent**, and run **`/setup-environment`**. It
+   creates `.venv`, installs `requirements.txt`, creates `.env` from the template, and checks
+   everything else.
+4. Select the `.venv` interpreter (`Ctrl+Shift+P` → **Python: Select Interpreter**), fill in
+   `.env` yourself, and run `/setup-environment` again to test the Boomi connection.
+5. Reload the window. Type `/` in chat: all 18 commands should be listed.
+6. Add a source (e.g. copy a package to `webmethods-source/OrderPkg/`), then run
+   `/source-connect` (or `/repo-connect <git-url>`) and `/analyze`.
+
+Without chat, the same setup runs from the terminal:
+
 ```bash
-git clone https://github.com/YOUR-ORG/common-boomi-migration-companion
-cd common-boomi-migration-companion
-pip install requests python-dotenv lxml openpyxl pypdf        # pdftotext (poppler) is used first for PDFs
-code .
-
-cp .env.template .env                                         # Boomi credentials + handler settings
-python scripts/boomi_env_check.py --test-auth
+python scripts/setup_environment.py --fix        # Windows: py -3 scripts/setup_environment.py --fix
+python scripts/setup_environment.py --test-auth
 ```
-
-Add a source:
-
-```bash
-mkdir -p webmethods-source/OrderPkg            # copy the package in, or …
-python scripts/repo_connect.py --repo https://github.com/acme/order-service --branch main   # … clone a repo
-```
-
-Then, in VS Code:
-1. Enable prompt files (Settings → "prompt files": `chat.promptFiles`, or `.github/prompts`
-   under `chat.promptFilesLocations`).
-2. Open Copilot Chat and run `/source-connect` (or `/repo-connect`).
-3. Continue with `/analyze`.
 
 Full setup: [`SETUP-AND-EXECUTION.md`](SETUP-AND-EXECUTION.md). Full walkthrough: [`GUIDE.md`](GUIDE.md).
 
@@ -337,7 +343,8 @@ Rules:
   boomi-production-standards.md    the production design standard
   sources/                         per-source guides: iib, webmethods, celigo, tibco, microservice, tdd
   prompts/                         slash commands (*.prompt.md)
-  skills/                          (optional) installed Boomi Agent Skills
+  skills/setup-environment/        the /setup-environment Agent Skill (+ any installed Boomi skills)
+.vscode/                           settings (prompt files, skills, instructions), recommended extensions, tasks
 iib-source/  webmethods-source/  celigo-source/  tibco-source/  microservice-source/  tdd-source/
 .migration-staging/                analysis + plan before Step 0 (session, inventory, IR, gaps, blueprints)
 migration-output/                  only .gitkeep until /migrate Step 0
@@ -345,6 +352,7 @@ scripts/                           Python automation (see below)
 templates/                         blueprint, as-built TDD, TDD input, mapping spec
 references/                        official Boomi reference material + the migration mapping spec
 preferred_connections.md           connection reuse registry
+requirements.txt                   Python packages (installed into .venv by /setup-environment)
 .env.template                      configuration template
 ```
 
@@ -352,6 +360,7 @@ preferred_connections.md           connection reuse registry
 
 | Area | Scripts |
 |---|---|
+| Environment | `setup_environment.py` (check / `--fix` / `--test-auth`; used by `/setup-environment`) |
 | Source parsers | `iib_ir_adapter.py` (+ `iib_msgflow_parser.py`, `iib_esql_parser.py`, `iib_javacompute_scanner.py`, `iib_dfdl_parser.py`, `iib_scorer.py`), `webmethods_parser.py`, `celigo_parser.py`, `tibco_parser.py`, `microservice_parser.py`, `tdd_parser.py` |
 | Shared model | `common_ir.py` |
 | Connect & layout | `repo_connect.py`, `output_layout.py` (session, project short name, plan key, Step 0), `scaffold.py` (manual folder creation) |

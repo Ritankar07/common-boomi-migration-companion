@@ -1,0 +1,10 @@
+{
+  "chat.promptFiles": true,
+  "chat.promptFilesLocations": { ".github/prompts": true },
+  "chat.useAgentSkills": true,
+  "github.copilot.chat.codeGeneration.useInstructionFiles": true,
+  "chat.tools.edits.autoApprove": { "**/.env": false },
+  "python.terminal.activateEnvironment": true,
+  "files.exclude": { "**/__pycache__": true },
+  "search.exclude": { "**/.venv": true }
+}

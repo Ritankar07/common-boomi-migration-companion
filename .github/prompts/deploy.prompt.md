@@ -1,5 +1,8 @@
 ---
+name: deploy
 description: "Package and deploy pushed components to STG then PROD"
+agent: agent
+argument-hint: "<flow-name> [--env stg|prod]"
 ---
 
 # /deploy <flow-name> [--env stg|prod]

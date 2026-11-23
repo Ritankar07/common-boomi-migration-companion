@@ -1,5 +1,8 @@
 ---
+name: repo-connect
 description: "Take the source code from a Git repository (or a local checkout): clone it into the right source folder, then continue like /source-connect"
+agent: agent
+argument-hint: "[repo-url | org/repo | local-path]"
 ---
 
 # /repo-connect [repo-url | org/repo | local-path]
