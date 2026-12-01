@@ -26,6 +26,7 @@ with the real componentId once known, never inventing or guessing an ID.
 
 from __future__ import annotations
 
+import console_safe  # noqa: F401  (Windows: never crash on a non-UTF-8 console)
 import argparse
 import re
 import sys

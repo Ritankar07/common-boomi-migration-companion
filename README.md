@@ -319,7 +319,8 @@ migration-output/
 
 ## Quick start
 
-You need VS Code (current release) with GitHub Copilot, and Python 3.10+.
+You need VS Code (current release) with GitHub Copilot, and Python 3.10 – 3.14 (tested on
+3.14). PowerShell isn't needed: on Windows the workspace uses Command Prompt.
 
 1. Open the workspace root in VS Code (`code .` or **File → Open Folder…**) and choose
    **Trust** when asked.
@@ -336,7 +337,7 @@ You need VS Code (current release) with GitHub Copilot, and Python 3.10+.
 Without chat, the same setup runs from the terminal:
 
 ```bash
-python scripts/setup_environment.py --fix        # Windows: py -3 scripts/setup_environment.py --fix
+python scripts/setup_environment.py --fix        # or: py -3.14 scripts\setup_environment.py --fix
 python scripts/setup_environment.py --test-auth
 ```
 

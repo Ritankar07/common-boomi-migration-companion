@@ -10,6 +10,7 @@ to migration-output/ or .activity-log/.
 
 from __future__ import annotations
 
+import console_safe  # noqa: F401  (Windows: never crash on a non-UTF-8 console)
 import base64
 import datetime
 import json
@@ -134,7 +135,7 @@ def log_activity(action: str, detail: dict[str, Any]) -> None:
     credential value."""
     ACTIVITY_LOG_DIR.mkdir(exist_ok=True)
     entry = {
-        "timestamp": datetime.datetime.utcnow().isoformat() + "Z",
+        "timestamp": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
         "action": action,
         "detail": detail,
     }

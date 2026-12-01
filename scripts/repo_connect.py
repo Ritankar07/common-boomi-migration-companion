@@ -21,6 +21,7 @@ Rules:
 
 from __future__ import annotations
 
+import console_safe  # noqa: F401  (Windows: never crash on a non-UTF-8 console)
 import argparse
 import json
 import re
@@ -35,7 +36,9 @@ CRED_IN_URL = re.compile(r"^https?://[^/@\s]+:[^/@\s]+@|^https?://[^/@\s]*(ghp_|
 
 
 def _run(cmd: list[str], cwd: Path | None = None) -> str:
-    r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=900)
+    exe = shutil.which(cmd[0]) or cmd[0]   # Windows: resolve gh.exe / git.exe (and .cmd shims) explicitly
+    r = subprocess.run([exe, *cmd[1:]], cwd=cwd, capture_output=True, text=True,
+                       encoding="utf-8", errors="replace", timeout=900)
     if r.returncode != 0:
         raise RuntimeError(f"{' '.join(cmd[:3])} failed: {r.stderr.strip()[-800:]}")
     return r.stdout.strip()

@@ -19,7 +19,7 @@ You have two options.
 **Option A: copy the files in, then `/source-connect`.**
 
 ```
-mkdir -p webmethods-source/OrderPkg        # copy the complete package here
+mkdir webmethods-source\OrderPkg          (then copy the complete package in)
 /source-connect
 ```
 

@@ -5,6 +5,10 @@
   "github.copilot.chat.codeGeneration.useInstructionFiles": true,
   "chat.tools.edits.autoApprove": { "**/.env": false },
   "python.terminal.activateEnvironment": true,
+  "terminal.integrated.defaultProfile.windows": "Command Prompt",
+  "terminal.integrated.agentHostProfile.windows": "Command Prompt",
+  "chat.tools.terminal.terminalProfile.windows": { "path": "C:\\Windows\\System32\\cmd.exe" },
+  "terminal.integrated.env.windows": { "PYTHONUTF8": "1" },
   "files.exclude": { "**/__pycache__": true },
   "search.exclude": { "**/.venv": true }
 }

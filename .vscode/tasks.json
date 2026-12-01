@@ -3,26 +3,26 @@
   "tasks": [
     {
       "label": "Boomi companion: check environment",
-      "type": "shell",
+      "type": "process",
       "command": "python",
       "args": ["scripts/setup_environment.py"],
-      "options": { "cwd": "${workspaceFolder}" },
+      "options": { "cwd": "${workspaceFolder}", "env": { "PYTHONUTF8": "1" } },
       "problemMatcher": []
     },
     {
       "label": "Boomi companion: set up / repair environment",
-      "type": "shell",
+      "type": "process",
       "command": "python",
       "args": ["scripts/setup_environment.py", "--fix"],
-      "options": { "cwd": "${workspaceFolder}" },
+      "options": { "cwd": "${workspaceFolder}", "env": { "PYTHONUTF8": "1" } },
       "problemMatcher": []
     },
     {
       "label": "Boomi companion: test Boomi connection",
-      "type": "shell",
+      "type": "process",
       "command": "python",
       "args": ["scripts/setup_environment.py", "--test-auth"],
-      "options": { "cwd": "${workspaceFolder}" },
+      "options": { "cwd": "${workspaceFolder}", "env": { "PYTHONUTF8": "1" } },
       "problemMatcher": []
     }
   ]

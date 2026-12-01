@@ -47,7 +47,7 @@ Cover/Notes/History are skipped. Unassignable sheets are kept as `(unassigned)` 
 ## Usage
 
 ```
-mkdir -p tdd-source/OrderPlatform     # add the TDD
+mkdir tdd-source\OrderPlatform       (then add the TDD)
 /source-connect   → 5 (TDD) → OrderPlatform
 /analyze → /select-flows → /migration-plan → (APPROVE PLAN) → /migrate
 ```

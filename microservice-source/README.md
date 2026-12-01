@@ -6,7 +6,7 @@ Two ways to bring code in:
 
 - **Copy it in** and run `/source-connect`, then choose 6:
   ```
-  mkdir -p microservice-source/order-service    # copy the source tree in
+  mkdir microservice-source\order-service      (then copy the source tree in)
   ```
 - **Clone it from Git** with `/repo-connect`:
   ```

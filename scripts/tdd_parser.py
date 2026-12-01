@@ -30,6 +30,7 @@ Usage:
 
 from __future__ import annotations
 
+import console_safe  # noqa: F401  (Windows: never crash on a non-UTF-8 console)
 import argparse
 import json
 import re
@@ -150,7 +151,8 @@ def _promote_headings(text: str, detect_tables: bool) -> str:
 
 def _pdf_text(f: Path) -> str:
     try:
-        r = subprocess.run(["pdftotext", "-layout", str(f), "-"], capture_output=True, text=True, timeout=120)
+        r = subprocess.run(["pdftotext", "-layout", "-enc", "UTF-8", str(f), "-"], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=120)
         if r.returncode == 0 and r.stdout.strip():
             return r.stdout
     except (FileNotFoundError, subprocess.TimeoutExpired):

@@ -27,6 +27,7 @@ Registry file: migration-output/<flow>/placeholders.json
 
 from __future__ import annotations
 
+import console_safe  # noqa: F401  (Windows: never crash on a non-UTF-8 console)
 import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path

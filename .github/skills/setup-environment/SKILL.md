@@ -1,6 +1,6 @@
 ---
 name: setup-environment
-description: Check and set up everything the Common Boomi Migration Companion needs in VS Code with GitHub Copilot - Python 3.10+, the .venv virtual environment and packages, git / gh, .env and handler settings, VS Code settings and extensions, prompt files and slash commands - then confirm the workspace is ready. Use on first open, after cloning, when a script fails with ModuleNotFoundError, when slash commands are missing, or when asked to set up, repair or verify the environment.
+description: Check and set up everything the Common Boomi Migration Companion needs in VS Code with GitHub Copilot - Python 3.10-3.14, the .venv virtual environment and packages, git / gh, .env and handler settings, VS Code settings and extensions, prompt files and slash commands - then confirm the workspace is ready. Use on first open, after cloning, when a script fails with ModuleNotFoundError, when slash commands are missing, or when asked to set up, repair or verify the environment.
 argument-hint: "[check | fix | test-auth]"
 ---
 
@@ -25,8 +25,10 @@ checks yourself in the terminal; don't just describe them.
    ```
    python scripts/setup_environment.py
    ```
-   On Windows, if `python` is not found, try `py -3 scripts/setup_environment.py`. If neither
-   exists, Python isn't installed: tell the user to install Python 3.10+ from python.org (tick
+   On Windows the terminal is Command Prompt (`cmd.exe`), not PowerShell: use cmd syntax only
+   (`set NAME=value`, `copy`, `.venv\Scripts\activate.bat`), never PowerShell cmdlets. If
+   `python` is not found, try `py -3.14 scripts/setup_environment.py` (or `py -3`). If neither
+   exists, Python isn't installed: tell the user to install Python 3.10-3.14 from python.org (tick
    "Add python.exe to PATH" on Windows), reopen VS Code, and run `/setup-environment` again. Stop.
 
 2. **Fix what can be fixed safely.** If the result has any FAIL or WARN that `--fix` handles
@@ -43,6 +45,10 @@ checks yourself in the terminal; don't just describe them.
 3. **Hand over what only the user can do**, as one short checklist (only the items still open):
    - **Interpreter:** `Ctrl+Shift+P` → **Python: Select Interpreter** → `.venv`, then open a new
      terminal so it activates.
+   - **Windows terminal:** if a command failed because PowerShell / `pwsh` isn't available,
+     `--fix` has added the Command Prompt terminal settings; the user reloads the window
+     (**Developer: Reload Window**) and, if VS Code still opens PowerShell, picks **Command
+     Prompt** under terminal dropdown → **Select Default Profile**.
    - **Credentials:** open `.env` and fill in `BOOMI_API_URL`, `BOOMI_USERNAME`,
      `BOOMI_API_TOKEN` (raw, not base64) and `BOOMI_ACCOUNT_ID`; the folder, environment and
      test Atom IDs before `/migrate`.

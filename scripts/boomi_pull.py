@@ -11,6 +11,7 @@ Usage:
 
 from __future__ import annotations
 
+import console_safe  # noqa: F401  (Windows: never crash on a non-UTF-8 console)
 import argparse
 import sys
 from pathlib import Path

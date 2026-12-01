@@ -1,7 +1,7 @@
-# Python packages for the Common Boomi Migration Companion scripts.
+# Python packages for the Common Boomi Migration Companion scripts (Python 3.10 - 3.14).
 # Install into the workspace virtual environment:  python scripts/setup_environment.py --fix
 requests          # Boomi AtomSphere and Confluence REST calls
 python-dotenv     # loads .env
-lxml              # namespace-aware XML (IIB / webMethods / TIBCO parsers, handler config, quality gate)
+lxml>=6.0.2       # namespace-aware XML; 6.0.2 is the first release with Python 3.14 wheels (no compiler needed)
 openpyxl          # TDD input: Excel data-mapping files
 pypdf             # TDD input: PDF fallback (pdftotext from poppler is used first when installed)

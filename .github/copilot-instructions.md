@@ -29,6 +29,12 @@ a skeleton: if core logic is unknown, the integration is reported as BLOCKED wit
 - Every slash command runs in **Agent** mode and executes the scripts in the integrated
   terminal. Run them from the workspace root with the workspace virtual environment: `python`
   when `.venv` is active, otherwise `.venv\Scripts\python` (Windows) or `.venv/bin/python`.
+- **Windows terminals are Command Prompt (`cmd.exe`), not PowerShell** (`.vscode/settings.json`;
+  PowerShell may not exist on the machine). Use cmd syntax only: `set NAME=value`, `copy`,
+  `move`, `mkdir` (no `-p`), `type`, `%VAR%`, `&&`; never PowerShell cmdlets (`Get-ChildItem`,
+  `Copy-Item`, `$env:`), `.ps1` files or bash-only commands. For anything beyond a simple file
+  operation, use a `python` one-liner or a script instead of shell syntax. On macOS / Linux, the
+  user's own shell is used. The workspace terminals set `PYTHONUTF8=1`.
 - If a script fails with `ModuleNotFoundError`, or `python` is not found, or the user asks to set
   up or verify the workspace, use the **`/setup-environment`** skill
   (`.github/skills/setup-environment/SKILL.md`, script `scripts/setup_environment.py`) before

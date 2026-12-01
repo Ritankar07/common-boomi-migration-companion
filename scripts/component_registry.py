@@ -27,6 +27,7 @@ Status meanings:
 
 from __future__ import annotations
 
+import console_safe  # noqa: F401  (Windows: never crash on a non-UTF-8 console)
 import hashlib
 import json
 from datetime import datetime, timezone

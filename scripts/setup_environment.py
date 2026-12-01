@@ -25,6 +25,7 @@ Exit code: 0 = ready (warnings allowed), 1 = at least one FAIL.
 
 from __future__ import annotations
 
+import console_safe  # noqa: F401  (Windows: never crash on a non-UTF-8 console)
 import argparse
 import json
 import os
@@ -38,6 +39,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 VENV = ROOT / ".venv"
 MIN_PY = (3, 10)
+TESTED_PY = (3, 14)
+WINDOWS = os.name == "nt"
 
 REQUIRED_PACKAGES = {"requests": "requests", "dotenv": "python-dotenv", "lxml": "lxml"}
 OPTIONAL_PACKAGES = {"openpyxl": "openpyxl (Excel mapping files in a TDD)",
@@ -58,6 +61,11 @@ VSCODE_SETTINGS = {
     "github.copilot.chat.codeGeneration.useInstructionFiles": True,
     "chat.tools.edits.autoApprove": {"**/.env": False},
     "python.terminal.activateEnvironment": True,
+    # Windows without PowerShell: every terminal (yours and Copilot's) is Command Prompt.
+    "terminal.integrated.defaultProfile.windows": "Command Prompt",
+    "terminal.integrated.agentHostProfile.windows": "Command Prompt",
+    "chat.tools.terminal.terminalProfile.windows": {"path": "C:\\Windows\\System32\\cmd.exe"},
+    "terminal.integrated.env.windows": {"PYTHONUTF8": "1"},
 }
 VSCODE_EXTENSIONS = ["github.copilot", "github.copilot-chat", "ms-python.python",
                      "ms-python.vscode-pylance"]
@@ -97,7 +105,9 @@ def venv_python() -> Path:
 
 def run(cmd: list[str], timeout: int = 600) -> tuple[int, str]:
     try:
-        p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, timeout=timeout)
+        exe = shutil.which(cmd[0]) or cmd[0]   # Windows: 'code' is code.cmd; resolve it explicitly
+        p = subprocess.run([exe, *cmd[1:]], cwd=ROOT, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=timeout)
         return p.returncode, (p.stdout + p.stderr).strip()
     except (OSError, subprocess.TimeoutExpired) as e:
         return 1, str(e)
@@ -112,6 +122,12 @@ def check_python(r: Report) -> None:
                "Install Python 3.10 or later from python.org, then re-run this script with it")
     else:
         r.ok("Python", f"Python {label} ({platform.system()})")
+        if (v.major, v.minor) > TESTED_PY:
+            r.info("Python", f"Python {label} is newer than the tested version "
+                             f"({TESTED_PY[0]}.{TESTED_PY[1]}); report any script failure")
+    if WINDOWS and os.environ.get("PYTHONUTF8") != "1":
+        r.info("Python", "PYTHONUTF8 is not set in this terminal (the workspace terminals set it)",
+               "Open a new VS Code terminal after --fix, or run: set PYTHONUTF8=1")
 
 
 def check_venv(r: Report, fix: bool) -> None:
@@ -131,7 +147,9 @@ def check_venv(r: Report, fix: bool) -> None:
     in_venv = Path(sys.prefix).resolve() == VENV.resolve()
     if not in_venv:
         r.info("Virtual env", "This script is not running inside .venv",
-               "In VS Code: Ctrl+Shift+P > 'Python: Select Interpreter' > .venv, then open a new terminal")
+               "In VS Code: Ctrl+Shift+P > 'Python: Select Interpreter' > .venv, then open a new terminal"
+               + ("\nOr in Command Prompt: .venv\\Scripts\\activate.bat" if WINDOWS else
+                  "\nOr: source .venv/bin/activate"))
 
     def missing() -> tuple[list[str], list[str]]:
         req, opt = [], []
@@ -146,12 +164,15 @@ def check_venv(r: Report, fix: bool) -> None:
     req, opt = missing()
     if (req or opt) and fix:
         code, out = run([str(py), "-m", "pip", "install", "--disable-pip-version-check", "-q",
-                         "-r", str(ROOT / "requirements.txt")], timeout=1200)
+                         "--prefer-binary", "-r", str(ROOT / "requirements.txt")], timeout=1200)
         if code == 0:
             r.actions.append("Installed the packages in requirements.txt into .venv")
         else:
-            r.fail("Packages", "pip install failed", out[-600:]
-                   + "\nCheck network / proxy access to PyPI (set HTTPS_PROXY or pip.ini if needed)")
+            hint = "\nCheck network / proxy access to PyPI (set HTTPS_PROXY or pip.ini if needed)"
+            if "lxml" in out and ("error" in out.lower() or "wheel" in out.lower()):
+                hint += ("\nlxml must come as a ready-made wheel: Python 3.14 needs lxml 6.0.2+; "
+                         "make sure your PyPI mirror has it (no C compiler is needed then)")
+            r.fail("Packages", "pip install failed", out[-600:] + hint)
         req, opt = missing()
     if req:
         r.fail("Packages", "Missing in .venv: " + ", ".join(req),

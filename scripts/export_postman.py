@@ -32,6 +32,7 @@ Import into Postman: Import → Upload Files → select the .json file
 Then set Collection Variables: baseUrl and accessToken before running.
 """
 
+import console_safe  # noqa: F401  (Windows: never crash on a non-UTF-8 console)
 import argparse
 import json
 import re

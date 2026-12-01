@@ -15,23 +15,27 @@ can. The rest of this page is the same setup done by hand, plus troubleshooting.
 |---|---|---|
 | **VS Code**, current stable release | Prompt files with `agent:` front matter and Agent Skills need a recent version | Help → About |
 | **GitHub Copilot** access, signed in to VS Code | Copilot Chat in Agent mode runs the commands | Copilot icon in the status bar |
-| **Python 3.10+** on PATH | Every script | `python --version` (Windows: `py -3 --version`) |
+| **Python 3.10 – 3.14** on PATH (tested on 3.14) | Every script | `python --version` (or `py -3.14 --version`) |
 | A **Boomi AtomSphere** account with API access | Push, deploy, logs (username + API token, not a password) | — |
 | **git** (optional) | `/repo-connect` | `git --version` |
 | **GitHub CLI** `gh` 2.90+ (optional) | `/repo-connect` fallback; `gh skill install` for the Boomi skill | `gh --version` |
 | **poppler `pdftotext`** (optional) | Best text extraction from PDF TDDs (`pypdf` is the fallback) | `pdftotext -v` |
 
-On Windows, install Python from python.org and tick **"Add python.exe to PATH"**. Organisation
+On Windows, install Python from python.org and tick **"Add python.exe to PATH"**. PowerShell is
+**not** needed: the workspace runs every terminal, including Copilot's, in Command Prompt
+(`cmd.exe`) — see [Windows without PowerShell](#windows-without-powershell). Organisation
 policy can switch off Copilot agent mode or prompt files. If `/` shows no workspace commands
 after the steps below, ask your GitHub / VS Code administrator.
 
 ## 1. Open the folder in VS Code
 
-```bash
-git clone https://github.com/YOUR-ORG/common-boomi-migration-companion   # or unzip the workspace
+```bat
+git clone https://github.com/YOUR-ORG/common-boomi-migration-companion
 cd common-boomi-migration-companion
 code .
 ```
+
+(Or unzip the workspace and `cd` into it.)
 
 Or use **File → Open Folder…** and choose the **workspace root** (the folder that holds
 `.github/`, `scripts/` and `README.md`). Open the folder itself, not a parent folder, otherwise
@@ -67,22 +71,26 @@ The skill runs `python scripts/setup_environment.py`, then `--fix`. That:
 It finishes with **READY** or **NOT READY** and the one thing to do next. You can run the same
 checks without chat:
 
-```bash
-python scripts/setup_environment.py              # check only, changes nothing
-python scripts/setup_environment.py --fix        # set up / repair
-python scripts/setup_environment.py --test-auth  # add a read-only Boomi connection test
+```bat
+python scripts\setup_environment.py
+python scripts\setup_environment.py --fix
+python scripts\setup_environment.py --test-auth
 ```
+
+(check only and change nothing / set up or repair / add a read-only Boomi connection test.
+Forward slashes work too. If `python` isn't found but the launcher is installed, use
+`py -3.14` instead of `python`.)
 
 They're also under **Terminal → Run Task…** as "Boomi companion: check environment",
 "set up / repair environment" and "test Boomi connection".
 
 ### Doing it by hand instead
 
-```powershell
-# Windows (PowerShell)
+```bat
+REM Windows - Command Prompt (cmd.exe)
 python -m venv .venv
-.venv\Scripts\Activate.ps1          # if blocked: Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
-pip install -r requirements.txt
+.venv\Scripts\activate.bat
+python -m pip install --prefer-binary -r requirements.txt
 copy .env.template .env
 ```
 
@@ -90,18 +98,47 @@ copy .env.template .env
 # macOS / Linux
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+python -m pip install --prefer-binary -r requirements.txt
 cp .env.template .env
 ```
+
+On Python 3.14, `lxml` must be **6.0.2 or later** (the first release with ready-made 3.14
+wheels); `requirements.txt` pins that, and `--prefer-binary` stops pip from trying to compile an
+older version, which would fail without a C compiler.
 
 On a corporate network, pip needs access to PyPI. Set `HTTPS_PROXY`, or configure your company
 index in `pip.ini` (Windows) / `pip.conf` (macOS, Linux).
 
 ## 4. Select the interpreter
 
-`Ctrl+Shift+P` → **Python: Select Interpreter** → choose the one in `.venv`. Then open a **new**
-terminal (`Ctrl+Shift+``). Its prompt should start with `(.venv)`. Copilot's commands run in
-these terminals, so they pick up the right packages.
+`Ctrl+Shift+P` → **Python: Select Interpreter** → choose the one in `.venv`
+(`.venv\Scripts\python.exe` on Windows). Then open a **new** terminal (`Ctrl+Shift+``). It opens
+as Command Prompt, and its prompt should start with `(.venv)`. Copilot's commands run in these
+terminals, so they pick up the right packages.
+
+### Windows without PowerShell
+
+VS Code's default terminal on Windows is PowerShell. This workspace switches it, and the
+terminal Copilot uses for its commands, to Command Prompt in `.vscode/settings.json`:
+
+```json
+"terminal.integrated.defaultProfile.windows": "Command Prompt",
+"terminal.integrated.agentHostProfile.windows": "Command Prompt",
+"chat.tools.terminal.terminalProfile.windows": { "path": "C:\\Windows\\System32\\cmd.exe" },
+"terminal.integrated.env.windows": { "PYTHONUTF8": "1" }
+```
+
+- `PYTHONUTF8=1` puts Python in UTF-8 mode in those terminals, so scripts read and print UTF-8
+  correctly whatever the Windows code page. Every script also guards its own output
+  (`scripts/console_safe.py`), so a character the console can't show is replaced instead of
+  stopping the script.
+- The **Run Task…** entries start Python directly, with no shell at all.
+- The Python extension activates `.venv` with `activate.bat` in Command Prompt; no execution
+  policy is involved.
+- If your VS Code still opens PowerShell (an older version, or a user setting that overrides
+  the workspace), choose **Command Prompt** from the terminal dropdown → **Select Default
+  Profile**, then **Developer: Reload Window**.
+- On macOS and Linux nothing changes: your usual shell is used.
 
 ## 5. Fill in `.env`
 
@@ -196,17 +233,18 @@ refresh it with `/sync-references`.
 
 ## 8. Add a source and run a first pass
 
-Copy or extract your source artifacts into a new subfolder under the right platform folder.
-Each folder's `README.md` describes the layout it expects:
+Copy or extract your source artifacts into a new subfolder under the right platform folder
+(create it in the VS Code Explorer, File Explorer, or with `mkdir webmethods-source\OrderPkg` in
+Command Prompt). Each folder's `README.md` describes the layout it expects:
 
-```bash
-mkdir -p iib-source/OrderProcessingApp          # .msgflow, .subflow, .esql, JavaCompute .java, DFDL .xsd
-mkdir -p webmethods-source/OrderProcessingPkg   # manifest.v3, ns/ tree (node.ndf, flow.xml, java.frag)
-mkdir -p celigo-source/OrderProcessingIntegration   # integration.json, flows/, exports/, imports/, scripts/
-mkdir -p tibco-source/OrderProject              # *.process (BW5) or *.bwp (BW6), *.substvar, schemas
-mkdir -p microservice-source/order-service      # or clone with /repo-connect <git-url>
-mkdir -p tdd-source/OrderPlatform               # .md / .docx / .pdf + Excel / CSV mapping sheets
-```
+| Source | Example subfolder | What goes in it |
+|---|---|---|
+| IIB / ACE | `iib-source\OrderProcessingApp` | `.msgflow`, `.subflow`, `.esql`, JavaCompute `.java`, DFDL `.xsd` |
+| webMethods | `webmethods-source\OrderProcessingPkg` | `manifest.v3`, `ns\` tree (`node.ndf`, `flow.xml`, `java.frag`) |
+| Celigo | `celigo-source\OrderProcessingIntegration` | `integration.json`, `flows\`, `exports\`, `imports\`, `scripts\` |
+| TIBCO | `tibco-source\OrderProject` | `*.process` (BW5) or `*.bwp` (BW6), `*.substvar`, schemas |
+| Microservice | `microservice-source\order-service` | the source tree, or clone with `/repo-connect <git-url>` |
+| TDD | `tdd-source\OrderPlatform` | `.md` / `.docx` / `.pdf` + Excel / CSV mapping sheets |
 
 Then, in Copilot Chat (Agent mode):
 
@@ -234,10 +272,12 @@ interface folders. The end-to-end walkthrough is in [`GUIDE.md`](GUIDE.md).
 | `/` shows no workspace commands in Copilot Chat | Wrong folder opened (open the workspace root, not its parent); workspace not trusted (Restricted Mode); window not reloaded; VS Code or Copilot Chat out of date; or an organisation policy disables prompt files / agent mode. Run `python scripts/setup_environment.py`: it validates every prompt file and skill |
 | Commands appear but Copilot only describes the steps instead of running them | Chat is in **Ask** mode. Switch the mode picker to **Agent** |
 | `/setup-environment` is missing but the other commands appear | Agent Skills are off or unsupported in your VS Code version. Update VS Code, check `chat.useAgentSkills`, or run `python scripts/setup_environment.py --fix` in the terminal (or **Run Task…**) |
-| `python` is not recognised (Windows) | Python isn't on PATH. Reinstall from python.org with "Add python.exe to PATH" ticked, or use `py -3`, then reopen VS Code |
+| `python` is not recognised (Windows) | Python isn't on PATH. Reinstall from python.org with "Add python.exe to PATH" ticked, or use the launcher (`py -3.14`), then reopen VS Code |
+| Copilot's commands fail with "powershell is not recognized" / "pwsh not found" | VS Code is still trying to use PowerShell. Check the four Windows terminal settings above are in `.vscode/settings.json` (`python scripts\setup_environment.py --fix` adds them), set **Command Prompt** as the default profile, and reload the window |
+| `UnicodeEncodeError` / garbled arrows in script output | The terminal isn't in UTF-8 mode. Open a new VS Code terminal (the workspace sets `PYTHONUTF8=1`) or run `set PYTHONUTF8=1` first |
+| `pip install` tries to build `lxml` and fails ("Microsoft Visual C++ 14.0 is required") | pip picked an lxml version without a Python 3.14 wheel. Use `python -m pip install --prefer-binary "lxml>=6.0.2"`; if your company PyPI mirror doesn't have 6.0.2+, ask for it to be added |
 | `ModuleNotFoundError` from a script | The terminal isn't using `.venv`. Select the `.venv` interpreter, open a new terminal, or run `/setup-environment` |
 | `pip install` fails with a proxy / SSL error | Corporate network: set `HTTPS_PROXY` or your company's PyPI index in `pip.ini` / `pip.conf`, then run `--fix` again |
-| `.venv\Scripts\Activate.ps1 cannot be loaded` | PowerShell execution policy. Run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once, or use Command Prompt |
 | `boomi_env_check.py --test-auth` fails with HTTP 401/403 | Wrong `BOOMI_USERNAME`/`BOOMI_API_TOKEN`, or token doesn't have API access enabled for the account |
 | `iib_msgflow_parser.py` reports many `unrecognized-type` nodes | Custom/vendor IIB nodes not in the canonical mapping table — add them to `NODE_TYPE_TO_BOOMI` in `scripts/iib_msgflow_parser.py` and to the conversion table in `.github/sources/iib.md` |
 | `webmethods_parser.py` finds no `flow.xml`/`java.frag` | Confirm the subfolder is a complete package directory (`manifest.v3` at its root, `ns/` tree beneath it), not a partial file selection |

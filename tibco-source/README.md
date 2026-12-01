@@ -37,8 +37,8 @@ Override entry points with `python scripts/tibco_parser.py <project> --entry <Pr
 ## Usage
 
 ```
-mkdir -p tibco-source/OrderProject
-# copy the project contents in, then in Copilot Chat:
+mkdir tibco-source\OrderProject
+(copy the project contents in, then in Copilot Chat:)
 /source-connect          → choose 4 (TIBCO) → OrderProject
 /analyze
 ```
