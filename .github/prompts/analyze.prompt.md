@@ -159,15 +159,16 @@ every gap:
   be built until the architect supplies the information. No skeletons.
 - **PLACEHOLDER**: a connection property, credential, endpoint or environment value. It is built
   as `<PLACEHOLDER_*>`.
-- **REVIEW**: built after the architect accepts it (e.g. custom code that is present and will be
-  translated).
+- **REVIEW**: built with the standard handling for its category, listed as a plan consideration
+  (e.g. custom code that is present and will be translated).
 - **INFO**: informational only.
 
 Each component is marked BUILDABLE / REVIEW / BLOCKED. Also review the parser's
 classification yourself against the source. If a finding is misclassified, or a gap the parser
 missed is visible to you, say so in the analysis report. Never quietly change a classification.
 Present the readiness table and every BLOCKER, with what the architect must supply, in the
-inventory output. `/migration-plan` asks for that information in one batch.
+inventory output. `/migration-plan` lists it in the plan's considerations; the architect
+supplies it with `MODIFY PLAN`, not through questions.
 
 ## Persist the IR
 For every analyzed item save its IR to `.migration-staging/<plan-key>/MigrationPlan/source-ir.json` (plan key = `python scripts/output_layout.py plan-key --source-id <id>`: the project short name, or the interface name for a standalone interface; nothing is written under `migration-output/` before `/migrate` Step 0)

@@ -124,8 +124,8 @@ audit handler:
 - add the Process Route component ID(s) and the route key(s);
 - add `HANDLER_PROPERTY_MAP`: the dynamic process or document properties the handlers read.
 
-If it has none, set the modes to `placeholder`. If you leave them blank, `/migration-plan` asks
-before anything is built.
+If it has none, set the modes to `placeholder`, or leave them blank: the plan then uses
+placeholder slots by default (considerations C03 / C04), which you can change with `MODIFY PLAN`.
 
 Then verify the connection:
 
@@ -215,10 +215,10 @@ Then, in Copilot Chat (Agent mode):
 /analyze
 ```
 
-`/source-connect` asks:
-- which platform and which subfolder;
-- whether the source is part of a project, and the project's **short name** (e.g. `OrderMgmt`),
-  which becomes the prefix of the output folders. A standalone interface gets no prefix.
+`/source-connect` works out the platform and subfolder when that's unambiguous, and asks only
+when there are several to choose from. It defaults the project's **short name** (e.g.
+`OrderMgmt`, from the subfolder name) as the prefix of the output folders, without asking. You
+can change it later in the plan (`MODIFY PLAN: C01 <Short>` or `C01 standalone`).
 
 `/analyze` writes the scored inventory and the gap report to `.migration-staging/`. Review them
 before selecting anything for migration.
@@ -246,11 +246,12 @@ interface folders. The end-to-end walkthrough is in [`GUIDE.md`](GUIDE.md).
 | `/repo-connect` fails with "gh fallback also failed" | Both `git clone` and `gh repo clone` failed: check network access to the Git host, the branch name and your authentication. Or copy the code in and use `/source-connect` |
 | `migration-output/<folder>/ does not exist yet` | Expected before `/migrate`. Analysis and plan files live in `.migration-staging/<plan-key>/MigrationPlan/`; interface folders are created only by `/migrate` Step 0 |
 | `coverage_verifier.py check` reports FAIL | A source step, mapping, connection or contract isn't mapped to a Boomi component or given a merged / native / dropped / blocked disposition. `/migration-plan` fixes the design before showing the plan |
-| An integration is BLOCKED in the gap report | Its core logic is unknown (trigger, system, data contract, a step's behaviour, mapping rules, a missing called service). Supply the information at `/migration-plan`; it is never built as a skeleton |
+| An integration is BLOCKED in the gap report | Its core logic is unknown (trigger, system, data contract, a step's behaviour, mapping rules, a missing called service). The plan lists it under "Not built - information needed"; supply it with `MODIFY PLAN: <gap id> <information>`. It is never built as a skeleton |
 | `/migrate` reports components stuck in `blocked` | A dependency cycle, or a `{{component:X}}` token referencing a component not in this run — fix the blueprint via `/migration-plan`, don't hand-edit the token |
 | `/deploy --env prod` refuses to run | STG deployment for that item hasn't been confirmed successful in the current session, or an unresolved placeholder credential was found — both intentional |
 | `[QUALITY GATE] <process> not pushed` | `process_quality.py` found a production defect (missing Try/Catch, audit or handler slot, unwired path, skeleton, secret). Fix the process XML and re-run `/push`; never remove the error handling or audit slots to pass the gate |
-| `handlers.json not found` | `/migration-plan` did not finish the handler step. Run `python scripts/handler_config.py verify --flow-name <name>` (or `freeze` for placeholder mode) |
+| `handlers.json not found` | `/migration-plan` did not finish the handler step. Run `python scripts/handler_config.py auto --flow-name <plan-key>` |
+| The plan used placeholder handler slots although `.env` configures handlers | `handler_config.py auto` couldn't verify them in Boomi (wrong ID / route key, incomplete `HANDLER_PROPERTY_MAP`, or no Boomi access). The reason is in consideration C03 / C04. Fix `.env` and send `MODIFY PLAN: C03 …` or re-run `/migration-plan` |
 | `ModuleNotFoundError: openpyxl` / `pypdf` | `pip install openpyxl pypdf` — needed only for TDD input with Excel mapping files or PDFs (`pdftotext`, from poppler-utils, is used first for PDFs) |
 | `ModuleNotFoundError: lxml` | Run `pip install lxml` — required for the IIB msgflow/DFDL parsers and the webMethods `flow.xml` parser |
 | `/source-connect <name>` says the subfolder doesn't exist | Add it under the right platform folder first — see that folder's `README.md`; it never searches outside that platform's own folder |

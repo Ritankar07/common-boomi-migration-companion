@@ -48,7 +48,8 @@ checks yourself in the terminal; don't just describe them.
      test Atom IDs before `/migrate`.
    - **Handlers:** does the project have a common error / audit handler? If yes,
      `ERROR_HANDLER_MODE` / `AUDIT_HANDLER_MODE=process_route` plus the Process Route ID and
-     route key(s). If no, `placeholder`. Blank means `/migration-plan` asks later.
+     route key(s). If no, `placeholder`. Blank is fine: the plan uses placeholder slots by
+     default, changeable later with `MODIFY PLAN`.
    - **Optional tools** reported as missing: git (for `/repo-connect`), GitHub CLI with
      `gh auth login`, poppler `pdftotext`.
    - **Extensions:** accept the workspace's recommended extensions (GitHub Copilot Chat, Python).

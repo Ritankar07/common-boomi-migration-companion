@@ -248,7 +248,7 @@ def check_env(r: Report, fix: bool) -> None:
         if mode not in HANDLER_MODES:
             r.fail("Handlers", f"{kind}_HANDLER_MODE must be process_route, placeholder or blank")
         elif mode == "":
-            r.info("Handlers", f"{kind}_HANDLER_MODE is blank: /migration-plan will ask")
+            r.info("Handlers", f"{kind}_HANDLER_MODE is blank: the plan uses placeholder slots (change with MODIFY PLAN)")
         elif mode == "process_route":
             keys = [f"{kind}_HANDLER_PROCESS_ROUTE_ID"]
             need = [k for k in keys if not vals.get(k)]

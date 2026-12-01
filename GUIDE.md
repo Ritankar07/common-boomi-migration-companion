@@ -45,9 +45,11 @@ for any source:
   4. TIBCO
   5. TDD
   6. Java / .NET / Python microservice
-- ask **whether this is part of a project, and its short name**, which becomes the output-folder
-  prefix. `output_layout.py suggest-short` proposes one (e.g. `OrderMgmt`), and you confirm or edit
-  it. A standalone interface gets no prefix;
+- take the platform from the folder when it's unambiguous (the menu appears only when it isn't);
+- default the project to the source subfolder and its short name
+  (`output_layout.py suggest-short`, e.g. `OrderMgmt`) as the output-folder prefix, without
+  asking. It shows up as consideration C01 in the plan; `MODIFY PLAN: C01 <Short>` or
+  `MODIFY PLAN: C01 standalone` changes it;
 - classify every file and write `.migration-staging/_inventory/repo-inventory.md` and `session.json`.
 
 Each source folder's `README.md` describes the file layout it expects. Export **complete**
@@ -103,9 +105,10 @@ To drill into one integration: `/feasibility-detail MAIN_CreateOrder`.
 /select-flows
 ```
 
-Choose by name, number, range (`1-4`), controller / service, or score (`ALL GREEN`,
-`GREEN AND AMBER`, `ALL except RED`). AMBER and RED items have their risks restated. Type
-**`YES MIGRATE`** to continue.
+Copilot proposes the wave: every integration that isn't BLOCKED or RED. Type **`YES MIGRATE`**
+to accept it, or `YES MIGRATE` with your own selection by name, number, range (`1-4`),
+controller / service, or score (`ALL GREEN`, `GREEN AND AMBER`, `ALL except RED`). AMBER and RED
+items have their risks restated.
 
 ## 4. Plan
 
@@ -113,19 +116,16 @@ Choose by name, number, range (`1-4`), controller / service, or score (`ALL GREE
 /migration-plan
 ```
 
-1. **One round of questions.** Everything that is missing is asked in one batch, never guessed:
-   - **Handlers:** if `ERROR_HANDLER_MODE` / `AUDIT_HANDLER_MODE` are blank, does the project
-     have a common error / audit handler? If so, give the Process Route component ID, the route
-     key(s) and the properties the handlers read. If not, `[PLACEHOLDER]` Notify slots are used.
-     Copilot then runs `handler_config.py verify`, which pulls the Process Route and checks the
-     keys, or `freeze`, and writes `handlers.json`.
-   - **Blockers:** the specific information each gap needs. Answers are recorded with
-     `build_readiness.py resolve --gap <id> --answer "..."`. Anything unanswered stays BLOCKED.
-   - **Review items:** accept each one (`build_readiness.py accept --integration MAIN_x`) or
-     correct it.
-   - **Project-wide gaps:** which integrations they apply to.
-   - **Design facts** where they matter: volumes, idempotency key, ordering, SLA, and whether a
-     failure should fail the execution or continue.
+1. **Standard defaults, no questions.** Copilot runs:
+   - `build_readiness.py apply-defaults`: every REVIEW item gets the standard handling for its
+     category; project-wide gaps apply to all integrations; BLOCKERs stay blocked;
+   - `handler_config.py auto`: the project's handlers when `.env` configures them and they verify
+     in Boomi, otherwise `[PLACEHOLDER]` Notify slots (with the reason);
+   - `plan_considerations.py build`: the numbered **considerations** list (`considerations.md`).
+     It covers the output prefix, handlers, error behaviour per trigger type, retries, timeouts,
+     idempotency, ordering, paging, delta state, process options, logging, connectors, naming,
+     unknown values, review items, and the not-built gaps with what each needs. The full table
+     of defaults is §8 of the production standards.
 2. **The design.** It is produced from Boomi's perspective and follows
    [`.github/boomi-production-standards.md`](.github/boomi-production-standards.md):
    - a thin `LISTENER_` for API / listener triggers;
@@ -148,8 +148,22 @@ Choose by name, number, range (`1-4`), controller / service, or score (`ALL GREE
    - the source coverage table;
    - the placeholder plan.
 
-Type **`APPROVE PLAN`**. This approves building the BUILDABLE and accepted components. Blocked
-ones stay listed until you supply what they need.
+The plan opens with a summary, then the considerations, then anything not built, then the
+blueprints. Review the considerations and change what you need in one message, for example:
+
+```
+MODIFY PLAN: C10 read timeout 60 s for MAIN_CreateOrder; C01 OrderMgmt
+MODIFY PLAN: G64706d Match ERP orders to CRM accounts by customerNo; skip CANCELLED orders
+```
+
+Copilot applies the changes (`plan_considerations.py set` / `scope`), redesigns what they
+affect, re-runs the coverage check and shows only what changed. Repeat as often as you like.
+
+For handlers, give the Process Route ID, route key(s) and property map in the `MODIFY PLAN`
+message (`C03` / `C04`). Copilot writes them to `.env` and re-runs `handler_config.py auto`.
+
+Type **`APPROVE PLAN`** to build everything marked BUILD. Not-built integrations stay listed
+until a `MODIFY PLAN` supplies what they need.
 
 ## 5. Migrate
 

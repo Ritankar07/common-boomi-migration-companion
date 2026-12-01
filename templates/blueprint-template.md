@@ -113,8 +113,14 @@ functions, Cross Reference, connector call), not as separate steps around it.
 |---|---|
 | {{COMPONENT}} | {{DEPENDENCY_LIST}} |
 
-## Open Questions
+## Considerations
 
-Should be empty: everything missing is asked in one batch at `/migration-plan`. Anything still
-unanswered is listed here with its gap id and stays BLOCKED; it is never guessed or stubbed.
-- {{OPEN_QUESTION — gap id, what is needed}}
+The rows of `MigrationPlan/considerations.md` that apply to this integration: the standard
+defaults the plan applied and any `MODIFY PLAN` changes. Change with `MODIFY PLAN: <id> <change>`.
+
+| Id | Area | Decision (effective) | Basis |
+|---|---|---|---|
+| {{ID}} | {{AREA}} | {{DECISION}} | {{BASIS}} |
+
+Not built - information needed (if any): {{GAP_ID — what is needed}}. Missing logic is never
+guessed or stubbed.

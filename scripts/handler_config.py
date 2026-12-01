@@ -6,10 +6,13 @@ workspace calls them through a **Process Route** component (configured in .env).
 project has none, every process gets clearly labelled placeholder Notify shapes in the same
 slots so the real handlers can be dropped in later without redesigning the process.
 
-Resolution order (never guessed):
+Resolution order (no questions; never wired to an unverified handler):
   1. .env (see .env.template "Common error / audit handlers")
-  2. /migration-plan asks the architect for anything still missing, then freezes the result
-     in migration-output/<flow>/MigrationPlan/handlers.json
+  2. /migration-plan runs `auto`: a handler with a blank mode gets placeholder Notify slots (the
+     standard default); a process_route handler that is incomplete or fails live verification
+     also falls back to placeholder slots, with the reason recorded. The result is frozen in
+     MigrationPlan/handlers.json and listed as a plan consideration; the architect changes it
+     with MODIFY PLAN (update .env, re-run `auto`).
   3. /migrate and the validator read ONLY handlers.json (the approved plan), so a later .env
      edit cannot silently change an approved build.
 
@@ -17,12 +20,13 @@ Modes per handler (ERROR_HANDLER_MODE / AUDIT_HANDLER_MODE):
   process_route  call the existing handler via a Process Route step (IDs + route keys +
                  property contract required, verified against the live component)
   placeholder    the project has no handler: Notify placeholder shapes, tracked in the report
-  (blank)        not decided yet -> /migration-plan must ask; /migrate refuses to start
+  (blank)        not configured -> `auto` uses placeholder slots (default)
 
 Usage:
   python scripts/handler_config.py status
   python scripts/handler_config.py verify  --flow-name N     # pulls Process Route(s), checks keys, writes handlers.json
   python scripts/handler_config.py freeze  --flow-name N     # writes handlers.json without live verification (placeholder mode only)
+  python scripts/handler_config.py auto    --flow-name N     # /migration-plan: defaults + verification + fallback, writes handlers.json
   python scripts/handler_config.py show    --flow-name N
 """
 
@@ -62,6 +66,7 @@ class HandlerSpec:
     return_paths: list = field(default_factory=list)  # [{"id","label"}] from the live component
     verified: bool = False
     notes: list = field(default_factory=list)
+    defaulted: bool = False        # True when `auto` chose placeholder slots instead of a configured handler
 
 
 @dataclass
@@ -188,6 +193,49 @@ def verify(hc: HandlerConfig) -> list[str]:
         if info["passthrough"]:
             h.notes.append("Process Route is passthrough: documents sharing a route key are grouped into one subprocess call.")
     return problems
+
+
+def auto(flow_name: str) -> tuple[HandlerConfig, list[str]]:
+    """Resolve the handler configuration without asking. Returns (config, considerations)."""
+    hc, errs = from_env()
+    lines: list[str] = []
+
+    def fallback(h: HandlerSpec, why: str) -> None:
+        h.mode, h.defaulted, h.verified = "placeholder", True, False
+        h.process_route_id, h.route_keys, h.return_paths = "", {}, []
+        h.notes.append(why)
+        lines.append(f"{h.kind} handler: placeholder Notify slots ({why})")
+
+    for h in (hc.error, hc.audit):
+        if h.mode not in ("process_route", "placeholder"):
+            fallback(h, "no common handler configured in .env" if not h.mode
+                     else f"unknown mode '{h.mode}' in .env")
+    if errs and any(h.mode == "process_route" for h in (hc.error, hc.audit)):
+        for h in (hc.error, hc.audit):
+            if h.mode == "process_route":
+                fallback(h, "handler settings invalid: " + "; ".join(errs))
+    for h in (hc.error, hc.audit):
+        if h.mode == "process_route":
+            def concerns(p: str) -> bool:
+                if "error_message" in p:
+                    return h.kind == "error"
+                return (p.startswith(f"{h.kind.upper()}_HANDLER") or f"the {h.kind} handler" in p
+                        or p.startswith("HANDLER_PROPERTY_MAP"))
+            mine = [p for p in hc.problems() if concerns(p)]
+            if mine:
+                fallback(h, "configuration incomplete: " + " ".join(mine))
+    if any(h.mode == "process_route" for h in (hc.error, hc.audit)):
+        for prob in verify(hc):
+            for h in (hc.error, hc.audit):
+                if h.mode == "process_route" and prob.startswith(h.kind):
+                    fallback(h, "could not be verified in Boomi: " + prob)
+    for h in (hc.error, hc.audit):
+        if h.mode == "process_route":
+            lines.append(f"{h.kind} handler: Process Route {h.process_route_id} (verified), keys {h.route_keys}")
+        elif not h.defaulted:
+            lines.append(f"{h.kind} handler: placeholder Notify slots (set in .env)")
+    save(flow_name, hc)
+    return hc, lines
 
 
 # ---------------- persistence ----------------
@@ -331,13 +379,19 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("status")
-    for c in ("verify", "freeze", "show"):
+    for c in ("verify", "freeze", "show", "auto"):
         s = sub.add_parser(c)
         s.add_argument("--flow-name", required=True)
     a = ap.parse_args()
 
     if a.cmd == "show":
         print(json.dumps(asdict(load(a.flow_name)), indent=2)); return 0
+    if a.cmd == "auto":
+        _, lines = auto(a.flow_name)
+        for ln in lines:
+            print(f"  - {ln}")
+        print(f"Handler configuration frozen: {plan_path(a.flow_name)}")
+        return 0
     hc, errs = from_env()
     probs = errs + hc.problems()
     if a.cmd == "status":
@@ -348,7 +402,7 @@ def main() -> int:
             print(f"  ! {p}")
         return 1 if probs else 0
     if probs:
-        print("Handler configuration is incomplete — ask the architect, update .env, re-run:")
+        print("Handler configuration is incomplete — update .env and re-run (or use `auto`, which falls back to placeholder slots):")
         for p in probs:
             print(f"  ! {p}")
         return 1

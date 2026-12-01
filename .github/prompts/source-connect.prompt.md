@@ -17,7 +17,13 @@ command does from step 3.
 
 ## Steps
 
-1. If no source platform is already selected for this session, present the menu:
+Ask as little as possible. Work out the platform and subfolder yourself when the answer is
+unambiguous, and never ask about the project name: it is defaulted (step 2a) and listed in the
+plan, where the architect can change it with `MODIFY PLAN`.
+
+1. **Platform.** If the argument is a path under a platform folder (e.g. `webmethods-source/OrderPkg`),
+   or only one platform folder contains a subfolder, use that platform without asking. Otherwise,
+   if no source platform is already selected for this session, present the menu:
    ```
    Select the source application:
 
@@ -34,25 +40,24 @@ command does from step 3.
 
 2. Resolve the subfolder:
    - If `subfolder-path` was given as an argument, use it directly.
-   - Otherwise list the existing subfolders under the selected platform's top-level folder
-     (`iib-source/`, `webmethods-source/`, `celigo-source/`, `tibco-source/`, `microservice-source/` or `tdd-source/`) and ask which one, or point
-     to that folder's `README.md` if none exist yet.
+   - Otherwise, if the platform folder holds exactly one subfolder, use it. If it holds several,
+     list them and ask which one (the only question in this command). If none exist yet, point
+     to that folder's `README.md`.
    - If the given subfolder doesn't exist under the right platform folder, say so plainly
      and stop — never fall back to searching another platform's folder or elsewhere in the
      filesystem.
 
-2a. **Project and output-folder naming.** The output folder of every interface is created
-   at `/migrate` Step 0 as `migration-output/<ProjectShort>_<Interface>/`, or as
-   `migration-output/<Interface>/` when the interface is not part of a project. Ask the
-   architect in one question:
-   - Is this source part of a project?
-   - If yes, what is the project name, and what short name should be used as the folder prefix?
-     Offer `python scripts/output_layout.py suggest-short --name "<project name>"` as a
-     suggestion only, and let the architect confirm or edit it (2–24 letters/digits, e.g.
-     `OrderMgmt`).
-   Record the answer:
+2a. **Project and output-folder naming (no question).** The output folder of every interface is
+   created at `/migrate` Step 0 as `migration-output/<ProjectShort>_<Interface>/`. Default, as
+   the industry convention of one source package / application / repository = one project:
+   - project name = the source subfolder name;
+   - short name = `python scripts/output_layout.py suggest-short --name "<subfolder>"`;
+   - if the architect's message already names a project or short name, use that instead.
+   Record it:
    `python scripts/output_layout.py set-session --source-type <type> --subfolder <subfolder> --project-name "<name>" --project-short <Short>`
-   (or `--standalone`). Never invent the short name.
+   Say in one line which prefix will be used. It appears in the plan as consideration **C01**;
+   `MODIFY PLAN: C01 <ShortName>` or `MODIFY PLAN: C01 standalone` changes it any time before
+   `/migrate`.
 
 3. Check `preferred_connections.md` for a prior entry matching this `(source_type,
    subfolder)` pair; reuse any recorded notes instead of re-deriving them.

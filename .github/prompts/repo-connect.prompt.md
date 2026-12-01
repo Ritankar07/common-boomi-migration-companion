@@ -15,14 +15,16 @@ Typical for Java / .NET / Python microservices, but it works for every platform.
 
 ## Steps
 
-1. Ask for anything not given, in one question:
-   - the repository: an https URL, an SSH URL, `org/repo` (GitHub) or a local path;
-   - the branch or tag (default: the default branch);
-   - the source platform (default `microservice`; any of `iib`, `webmethods`, `celigo`, `tibco`,
-     `tdd`, `microservice`);
-   - optionally a sub-folder (mono-repos);
-   - the project question from `/source-connect` step 2a (project name and confirmed short name,
-     or standalone).
+1. Only the repository is required. Ask for it only if it wasn't given (an https URL, an SSH
+   URL, `org/repo` on GitHub, or a local path). Everything else has a default and is not asked:
+   - branch or tag: the repository's default branch;
+   - source platform: `microservice`, unless the repository's content clearly shows another
+     platform (`manifest.v3` + `ns/` = webMethods, `.msgflow` = IIB, `.process` / `.bwp` = TIBCO,
+     `integration.json` + `flows/` = Celigo, a TDD document = TDD);
+   - sub-folder: none (the whole repository);
+   - project and short name: the repository name, as in `/source-connect` step 2a (consideration
+     C01 in the plan; change it with `MODIFY PLAN`).
+   Use any of these the architect's message does state.
 
 2. Clone (or copy) it:
    ```

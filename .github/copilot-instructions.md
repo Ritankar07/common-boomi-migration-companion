@@ -159,10 +159,13 @@ Details and per-platform notes: `.github/sources/<source_type>.md`.
   the source) or **INFO**.
 - Each component is **BUILDABLE**, **REVIEW** or **BLOCKED**. A blocked `Common_` blocks every
   integration that uses it.
-- `/migration-plan` asks the architect for **everything still missing in one batch** before the
-  plan is finalised: handler configuration, the information that would clear blockers, and
-  acceptance of REVIEW items. Answers are recorded with `build_readiness.py resolve` / `accept`.
-  Nothing is defaulted or guessed.
+- `/migration-plan` **does not ask design questions.** It applies industry-standard defaults
+  (`.github/boomi-production-standards.md` §8): standard handling for REVIEW items
+  (`build_readiness.py apply-defaults`), the project's handlers or placeholder slots
+  (`handler_config.py auto`), and standard design decisions per trigger type. Every default is a
+  numbered consideration in `considerations.md` (`plan_considerations.py build`). The architect
+  changes any of them with `MODIFY PLAN: <id> <change>`; blockers are listed with what they need
+  and supplied the same way. Missing logic is never defaulted.
 - After `APPROVE PLAN`, `/migrate` builds **only** BUILDABLE (and accepted) components. Blocked
   integrations are listed in the validation report with their gaps. They are never built as
   skeletons, dummy processes or "NOT IMPLEMENTED" shapes. `/migrate` never loops back to the plan.
@@ -334,8 +337,9 @@ migration-output/
 ```
 
 - `<Interface>` is the `MAIN_` name without `MAIN_`.
-- The project short name is confirmed by the architect at `/source-connect` / `/repo-connect`,
-  never invented.
+- The project short name defaults to the source subfolder's suggested short name at
+  `/source-connect` / `/repo-connect` (consideration C01), changeable with `MODIFY PLAN` until
+  Step 0.
 - All generated components of one interface go in its folder.
 - Components shared by 2+ interfaces go in `<ProjectShort>_Shared/` and are pushed first.
   Interfaces reference them with `{{component:<name>}}`, and `dependency_resolver.py` resolves
@@ -345,11 +349,17 @@ migration-output/
 
 ## Important Operating Principles
 
-- **Do not guess.** If something can't be determined from the source files, mapping
-  document, `.env` or Boomi reference material: say so clearly. Use a placeholder only for
-  connection/environment values, report a BLOCKER for anything else, and ask the architect
-  before the plan is finalised. Never invent a Boomi componentId, a handler property name, a
-  source configuration value or a credential.
+- **Standards instead of questions; never guess logic.** Three cases:
+  - a *design choice* the source doesn't settle (retries, timeouts, idempotency, ordering,
+    paging, error behaviour, process options, folder prefix, handlers): apply the standard
+    default and list it as a consideration — don't ask;
+  - a *value* that isn't known (connection properties, credentials, endpoints, environment
+    values): a `<PLACEHOLDER_*>`;
+  - *logic* that isn't known (trigger, system, data contract, a step's behaviour, mapping rules):
+    a BLOCKER listed in the plan; the integration isn't built until `MODIFY PLAN` supplies it.
+  Never invent a Boomi componentId, a handler property name, a source configuration value or a
+  credential. Ask a question only when nothing can proceed without it (e.g. which of several
+  source folders to use, or a repository URL that wasn't given).
 - **Prefer reuse.** Before creating a new utility/script, check whether equivalent
   functionality already exists (`scripts/`, `references/`) — for example, every parser
   reuses the shared call-graph consolidation instead of re-implementing it.

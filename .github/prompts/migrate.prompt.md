@@ -45,6 +45,11 @@ auditing, built from the approved blueprint, not a mechanical translation.
   `handler_config.render_handler_block(hc, slot, integration, start_n, x, y)`, each on its own
   Branch path. `[PLACEHOLDER]` slots are also recorded with
   `placeholder_registry.record(flow, <process>, "<slot>", "AUDIT_HANDLER"|"ERROR_HANDLER", "project has no common handler")`.
+- **Considerations:** build to the plan's effective considerations
+  (`MigrationPlan/considerations.json`; for one value
+  `python scripts/plan_considerations.py effective --flow-name <plan-key> --id C09 --integration MAIN_x`).
+  They hold the standard defaults plus every `MODIFY PLAN` change (retries, timeouts, error
+  behaviour, idempotency, ordering, paging, process options, ...). Don't re-decide them.
 - **Every process has Try/Catch error handling** per the standard (`MAIN_` audits + error
   handler on the catch path; `Common_` re-throws; `LISTENER_` returns a mapped error response).
 - **Mappings:** one Map per input message; external calls for field transformations are made
@@ -92,6 +97,9 @@ auditing, built from the approved blueprint, not a mechanical translation.
      that `/migration-plan` did not finish and stop.
    - `MigrationPlan/readiness.json` exists. Take the build list from `buildable` plus the
      accepted REVIEW components. Anything else is reported as not built.
+   - `MigrationPlan/considerations.json` exists. If it is missing, run
+     `plan_considerations.py build --flow-name <plan-key>` (it only records the defaults the
+     plan applied) and continue.
 
 2. **Identify all required components and dependencies** from the blueprint's
    "Dependency declarations" section: build the full component list (processes,
@@ -196,13 +204,14 @@ auditing, built from the approved blueprint, not a mechanical translation.
     - If the report status is `PASSED WITH WARNINGS` or `FAILED`: point at the specific
       missing/broken/warned items, and suggest `/push` to retry anything not yet resolved.
     - If integrations were not built: list each with what the architect must supply (from the
-      gap report), and say that re-running `/migration-plan` after those answers builds them.
+      gap report), and say that `/migration-plan` with `MODIFY PLAN: <gap id> <information>`
+      builds them.
     - If `PASSED` cleanly: `/document`, `/unittest`.
 
 ## When this command asks the architect something
 
 Never for plan-level information: missing values are placeholders, and missing logic is a
-reported blocker that was settled in `/migration-plan`. The only exception is a technical
+reported blocker listed in the plan's considerations. The only exception is a technical
 blocker that no placeholder can cover (Boomi credentials in `.env` are absent, or
 `handlers.json` is missing). Report it and stop. Don't ask design questions and don't route
 back to `/migration-plan`.

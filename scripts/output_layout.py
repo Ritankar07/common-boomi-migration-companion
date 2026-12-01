@@ -10,8 +10,11 @@ to .migration-staging/<plan-key>/MigrationPlan/ (plus .migration-staging/_invent
       MigrationPlan/ TestCases/ Documentations/ logs/
 
   <Interface> = the MAIN_ process name without "MAIN_".
-  <ProjectShort>_ is used only when the interface is part of a project (/source-connect or
-  /repo-connect records this, confirmed by the architect, in session.json).
+  <ProjectShort>_ is used only when the interface is part of a project. /source-connect and
+  /repo-connect record it in session.json without asking: by default the source subfolder is
+  the project and its suggested short name is the prefix. It is listed as consideration C01 in
+  the plan, and MODIFY PLAN changes it with `set-prefix` (any time before Step 0). The
+  staging key stays as analysed, so changing the prefix never orphans the analysis.
   Components shared by 2+ interfaces of the project (Common_ subprocesses, shared
   connections/profiles) go to migration-output/<ProjectShort>_Shared/.
 
@@ -22,6 +25,7 @@ Usage:
   python scripts/output_layout.py suggest-short --name "Order Management Services"
   python scripts/output_layout.py set-session --source-type webmethods --subfolder OrderPkg \
         --project-name "Order Management" --project-short OrderMgmt      # or --standalone
+  python scripts/output_layout.py set-prefix --prefix OrderMgmt     # or --standalone (MODIFY PLAN, before Step 0)
   python scripts/output_layout.py show
   python scripts/output_layout.py plan-key --source-id OrderPkg
   python scripts/output_layout.py folder --main MAIN_CustomerOrder
@@ -42,7 +46,8 @@ import boomi_common as common
 SESSION_FILE = common.INVENTORY_DIR / "session.json"
 NOISE = {"pkg", "package", "project", "proj", "app", "application", "integration", "integrations",
          "service", "services", "svc", "module", "repo", "repository", "the", "and", "of", "for", "api"}
-PLAN_FILES = ["source-ir.json", "coverage.json", "readiness.json", "gap-report.md", "handlers.json"]
+PLAN_FILES = ["source-ir.json", "coverage.json", "readiness.json", "gap-report.md", "handlers.json",
+              "considerations.json", "considerations.md"]
 
 
 def _pascal(text: str) -> str:
@@ -76,19 +81,26 @@ def interface_name(main_name: str) -> str:
     return common.safe_name(re.sub(r"^(MAIN_|LISTENER_)", "", main_name))
 
 
-def folder_for(main_name: str, session: dict | None = None) -> str:
+def folder_prefix(session: dict | None = None) -> str:
+    """The output-folder prefix: a MODIFY PLAN override (`folder_prefix`, "" = standalone), else
+    the project short name when the source is part of a project, else none."""
     s = session if session is not None else load_session()
-    iface = interface_name(main_name)
+    if "folder_prefix" in s:
+        return common.safe_name(s["folder_prefix"]) if s["folder_prefix"] else ""
     if s.get("part_of_project") and s.get("project_short"):
-        return f"{common.safe_name(s['project_short'])}_{iface}"
-    return iface
+        return common.safe_name(s["project_short"])
+    return ""
+
+
+def folder_for(main_name: str, session: dict | None = None) -> str:
+    iface = interface_name(main_name)
+    pre = folder_prefix(session)
+    return f"{pre}_{iface}" if pre else iface
 
 
 def shared_folder(session: dict | None = None, plan_key: str = "") -> str:
-    s = session if session is not None else load_session()
-    if s.get("part_of_project") and s.get("project_short"):
-        return f"{common.safe_name(s['project_short'])}_Shared"
-    return f"{common.safe_name(plan_key) or 'Project'}_Shared"
+    pre = folder_prefix(session)
+    return f"{pre or common.safe_name(plan_key) or 'Project'}_Shared"
 
 
 def plan_key(source_id: str, session: dict | None = None) -> str:
@@ -168,9 +180,13 @@ def main() -> int:
     ss.add_argument("--subfolder")
     ss.add_argument("--repo-url"); ss.add_argument("--repo-commit"); ss.add_argument("--repo-branch")
     g = ss.add_mutually_exclusive_group(required=True)
-    g.add_argument("--project-short", help="architect-confirmed short project name (folder prefix)")
+    g.add_argument("--project-short", help="short project name (folder prefix); defaults to suggest-short of the subfolder")
     g.add_argument("--standalone", action="store_true", help="interface is not part of a project: no prefix")
     ss.add_argument("--project-name")
+    sp = sub.add_parser("set-prefix")
+    gp = sp.add_mutually_exclusive_group(required=True)
+    gp.add_argument("--prefix", help="output-folder prefix (2-24 letters/digits)")
+    gp.add_argument("--standalone", action="store_true", help="no prefix")
     sub.add_parser("show")
     sub.add_parser("plan-key").add_argument("--source-id", required=True)
     sub.add_parser("folder").add_argument("--main", required=True)
@@ -187,6 +203,16 @@ def main() -> int:
                          repo_commit=a.repo_commit, repo_branch=a.repo_branch, project_name=a.project_name,
                          project_short=a.project_short if not a.standalone else "", part_of_project=not a.standalone)
         print(json.dumps(s, indent=2)); return 0
+    if a.cmd == "set-prefix":
+        if a.prefix and not re.fullmatch(r"[A-Za-z][A-Za-z0-9]{1,23}", a.prefix):
+            print("ERROR: --prefix must be 2-24 letters/digits, starting with a letter (e.g. OrderMgmt)", file=sys.stderr)
+            return 1
+        made = [d.name for d in common.MIGRATION_OUTPUT_DIR.iterdir() if d.is_dir()] if common.MIGRATION_OUTPUT_DIR.exists() else []
+        if made:
+            print(f"ERROR: Step 0 has already created {', '.join(made)} - the prefix can only change before /migrate.", file=sys.stderr)
+            return 1
+        s = save_session(folder_prefix="" if a.standalone else a.prefix)
+        print(f"Output-folder prefix: {folder_prefix(s) or '(none - standalone)'}"); return 0
     if a.cmd == "show":
         print(json.dumps(load_session(), indent=2)); return 0
     if a.cmd == "plan-key":

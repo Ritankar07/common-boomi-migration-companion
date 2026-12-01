@@ -15,16 +15,24 @@ Rule (architect-approved):
   INFO        -> informational (defaults applied, e.g. standard error handling).
 
 A blocker on a Common_ subprocess blocks every integration that uses it. Gaps that can't be
-attributed to one integration are PROJECT gaps: they put every integration in REVIEW until
-/migration-plan attributes or resolves them.
+attributed to one integration are PROJECT gaps.
 
-/migration-plan resolves gaps with the architect's answers (`resolve`), never by guessing.
+/migration-plan does not ask about gaps one by one. It runs `apply-defaults`, which:
+  - applies the standard handling to every REVIEW item (DEFAULT_HANDLING) and accepts it;
+  - applies every project-wide gap to all integrations (the safe default; a project-wide
+    BLOCKER therefore holds every integration until it is resolved or narrowed);
+  - leaves BLOCKERs as they are: missing logic is never defaulted.
+Each of these is listed as a consideration in the plan. The architect changes them with
+MODIFY PLAN, which calls `resolve` (supply the information / override the handling) or
+`attribute` (say which integrations a project-wide gap really concerns).
 /migrate builds only integrations whose status is BUILDABLE (or REVIEW accepted in the plan).
 
 Usage:
   python scripts/build_readiness.py assess  --flow-name N          # writes MigrationPlan/readiness.json
   python scripts/build_readiness.py resolve --flow-name N --gap G3 --answer "CRM = Salesforce REST API"
-  python scripts/build_readiness.py accept  --flow-name N --integration MAIN_X   # architect accepts REVIEW items
+  python scripts/build_readiness.py accept  --flow-name N --integration MAIN_X   # accept one integration's REVIEW items
+  python scripts/build_readiness.py apply-defaults --flow-name N                 # standard handling for REVIEW + project gaps
+  python scripts/build_readiness.py attribute --flow-name N --gap G3 --integration MAIN_A [--integration MAIN_B]
   python scripts/build_readiness.py show    --flow-name N
 """
 
@@ -70,6 +78,18 @@ RULES: list[tuple[str, str, str]] = [
     ("INFO", "connections-table", r"no 'systems and connections' table"),
 ]
 STATUS_ORDER = {"BUILDABLE": 0, "REVIEW": 1, "BLOCKED": 2}
+
+# Standard handling applied to REVIEW items by apply-defaults (shown as considerations in the plan).
+DEFAULT_HANDLING = {
+    "builtin-service": "Replaced by its native Boomi equivalent from the source guide's built-in table.",
+    "unused-common": "Not built: no integration calls it. Listed for information only.",
+    "unreferenced-file": "Ignored: no integration references it. Listed for information only.",
+    "pdf-structure": "Built from the structure reconstructed from the PDF; the blueprint shows it for checking.",
+    "health-endpoint": "Dropped: health and liveness are covered by Boomi runtime monitoring and API management.",
+    "shared-candidate": "Built as a Common_ subprocess when 2+ integrations use it; otherwise folded into the MAIN_.",
+    "custom-code": "Translated to connector operations, map functions or Groovy per the source guide; the translation is shown in the blueprint.",
+    "unclassified": "Handled to the production standard; the blueprint states how.",
+}
 
 
 def _plan(flow: str) -> Path:
@@ -117,6 +137,9 @@ def assess(flow: str, ir: ir_mod.IntegrationIR | None = None) -> dict:
     prev = json.loads(readiness_path(flow).read_text(encoding="utf-8")) if readiness_path(flow).exists() else {}
     resolutions = prev.get("resolutions", {})
     accepted = set(prev.get("accepted_review", []))
+    default_handling = prev.get("default_handling", {})
+    attributions = prev.get("attributions", {})
+    scope_all = bool(prev.get("project_scope_all"))
     cons = ir.consolidation or {}
 
     comps: dict[str, dict] = {}
@@ -130,12 +153,19 @@ def assess(flow: str, ir: ir_mod.IntegrationIR | None = None) -> dict:
         sev, cat = classify(q)
         gid = _gap_id(q)
         g = {"id": gid, "severity": sev, "category": cat, "finding": q, "components": _attribute(q, ir)}
+        if gid in attributions:
+            g["components"], g["scope"] = list(attributions[gid]), "attributed"
+        elif not g["components"] and scope_all and sev in ("BLOCKER", "REVIEW"):
+            g["components"] = [c for c, v in comps.items() if v["kind"] == "integration"]
+            g["scope"] = "project (applied to all integrations by default)"
+        if gid in default_handling and gid not in resolutions:
+            g["default_handling"] = default_handling[gid]
         if gid in resolutions:
             g["resolution"] = resolutions[gid]
             if sev == "BLOCKER":
                 g["severity"] = "RESOLVED"
         gaps.append(g)
-        if not g["components"]:
+        if not g["components"] or g.get("scope", "").startswith("project"):
             project_gaps.append(gid)
         for c in g["components"]:
             comps.setdefault(c, {"kind": "integration" if c.startswith("MAIN_") else "common", "uses": [], "gaps": []})["gaps"].append(gid)
@@ -159,7 +189,7 @@ def assess(flow: str, ir: ir_mod.IntegrationIR | None = None) -> dict:
                     st = us
         return st
 
-    proj_open = [g for g in project_gaps if by_id[g]["severity"] in ("BLOCKER", "REVIEW")]
+    proj_open = [g for g in project_gaps if by_id[g]["severity"] in ("BLOCKER", "REVIEW") and not by_id[g]["components"]]
     result_components = {}
     for c in comps:
         st = status(c)
@@ -179,6 +209,9 @@ def assess(flow: str, ir: ir_mod.IntegrationIR | None = None) -> dict:
         "project_gaps": project_gaps,
         "resolutions": resolutions,
         "accepted_review": sorted(accepted),
+        "default_handling": default_handling,
+        "attributions": attributions,
+        "project_scope_all": scope_all,
         "buildable": sorted(c for c, v in result_components.items() if v["status"] == "BUILDABLE"),
         "blocked": sorted(c for c, v in result_components.items() if v["status"] == "BLOCKED"),
         "review": sorted(c for c, v in result_components.items() if v["status"] == "REVIEW"),
@@ -199,7 +232,7 @@ def resolve(flow: str, gap_id: str, answer: str) -> dict:
     if gap_id not in {g["id"] for g in d["gaps"]}:
         raise KeyError(f"unknown gap id {gap_id}")
     if not answer.strip():
-        raise ValueError("an answer is required — gaps are resolved with the architect's information, never by default")
+        raise ValueError("an answer is required — BLOCKERs are resolved only with the architect's information")
     d["resolutions"][gap_id] = answer.strip()
     readiness_path(flow).write_text(json.dumps(d, indent=2), encoding="utf-8")
     return assess(flow)
@@ -216,13 +249,41 @@ def accept(flow: str, component: str) -> dict:
     return assess(flow)
 
 
+def apply_defaults(flow: str) -> dict:
+    """Standard handling instead of questions: REVIEW items get DEFAULT_HANDLING and are
+    accepted, project-wide gaps apply to every integration. BLOCKERs are untouched."""
+    d = load(flow)
+    d["project_scope_all"] = True
+    readiness_path(flow).write_text(json.dumps(d, indent=2), encoding="utf-8")
+    d = assess(flow)
+    d["default_handling"] = {
+        g["id"]: DEFAULT_HANDLING.get(g["category"], DEFAULT_HANDLING["unclassified"])
+        for g in d["gaps"] if g["severity"] == "REVIEW" and g["id"] not in d["resolutions"]}
+    d["accepted_review"] = sorted(set(d["accepted_review"])
+                                  | {c for c, v in d["components"].items() if v["status"] == "REVIEW"})
+    readiness_path(flow).write_text(json.dumps(d, indent=2), encoding="utf-8")
+    return assess(flow)
+
+
+def attribute(flow: str, gap_id: str, components: list[str]) -> dict:
+    d = load(flow)
+    if gap_id not in {g["id"] for g in d["gaps"]}:
+        raise KeyError(f"unknown gap id {gap_id}")
+    unknown = [c for c in components if c not in d["components"]]
+    if unknown:
+        raise KeyError(f"unknown component(s): {', '.join(unknown)}")
+    d.setdefault("attributions", {})[gap_id] = sorted(set(components))
+    readiness_path(flow).write_text(json.dumps(d, indent=2), encoding="utf-8")
+    return assess(flow)
+
+
 def render_md(d: dict) -> str:
     gaps = {g["id"]: g for g in d["gaps"]}
     lines = [f"# Gap Report — {d['flow_name']}", "",
              "Every gap found in the source. **BLOCKER** = core logic unknown: that integration is not built "
              "(no skeleton processes) until the architect supplies the information. **PLACEHOLDER** = connection, "
              "credential or environment value: built and tracked as `<PLACEHOLDER_*>`. **REVIEW** = built after the "
-             "architect accepts it at `APPROVE PLAN`.", "",
+             "standard handling (shown in the plan's considerations) or the architect's MODIFY PLAN override.", "",
              "## Build readiness", "", "| Component | Kind | Status | Gaps | Blocked by dependency |", "|---|---|---|---|---|"]
     for c, v in sorted(d["components"].items(), key=lambda kv: (STATUS_ORDER[kv[1]["status"]] * -1, kv[0])):
         lines.append(f"| {c} | {v['kind']} | **{v['status']}** | {', '.join(v['gaps']) or '-'} | {', '.join(v['blocked_by_dependency']) or '-'} |")
@@ -230,12 +291,12 @@ def render_md(d: dict) -> str:
     order = {"BLOCKER": 0, "REVIEW": 1, "PLACEHOLDER": 2, "RESOLVED": 3, "INFO": 4}
     for g in sorted(d["gaps"], key=lambda g: (order.get(g["severity"], 9), g["id"])):
         lines.append(f"| {g['id']} | {g['severity']} | {g['category']} | {', '.join(g['components']) or '**project**'} | "
-                     f"{g['finding'].replace('|', '/')} | {g.get('resolution', '').replace('|', '/') or '-'} |")
+                     f"{g['finding'].replace('|', '/')} | {(g.get('resolution') or g.get('default_handling', '')).replace('|', '/') or '-'} |")
     if not d["gaps"]:
         lines.append("| - | - | - | - | No gaps found | - |")
     if any(gaps[g]["severity"] in ("BLOCKER", "REVIEW") for g in d["project_gaps"]):
         lines += ["", "Project-wide gaps (no single integration) put every integration in REVIEW until "
-                  "`/migration-plan` attributes or resolves them."]
+                  "`/migration-plan` applies the defaults (they then apply to all integrations)."]
     return "\n".join(lines) + "\n"
 
 
@@ -246,6 +307,9 @@ def main() -> int:
         sub.add_parser(c).add_argument("--flow-name", required=True)
     r = sub.add_parser("resolve"); r.add_argument("--flow-name", required=True); r.add_argument("--gap", required=True); r.add_argument("--answer", required=True)
     a_ = sub.add_parser("accept"); a_.add_argument("--flow-name", required=True); a_.add_argument("--integration", required=True)
+    sub.add_parser("apply-defaults").add_argument("--flow-name", required=True)
+    at = sub.add_parser("attribute"); at.add_argument("--flow-name", required=True); at.add_argument("--gap", required=True)
+    at.add_argument("--integration", action="append", required=True)
     a = ap.parse_args()
     try:
         if a.cmd == "assess":
@@ -254,6 +318,10 @@ def main() -> int:
             d = resolve(a.flow_name, a.gap, a.answer)
         elif a.cmd == "accept":
             d = accept(a.flow_name, a.integration)
+        elif a.cmd == "apply-defaults":
+            d = apply_defaults(a.flow_name)
+        elif a.cmd == "attribute":
+            d = attribute(a.flow_name, a.gap, a.integration)
         else:
             d = load(a.flow_name)
     except (KeyError, ValueError, FileNotFoundError) as e:

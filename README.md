@@ -67,8 +67,10 @@ required.
    - **BLOCKER:** core logic unknown;
    - **PLACEHOLDER:** a connection or environment value;
    - **REVIEW:** needs architect sign-off.
-4. **Asks the architect once** for everything that is missing: handlers, blockers, review
-   items, and design facts such as volumes or idempotency.
+4. **Applies industry-standard defaults instead of asking.** Retries, timeouts, error
+   behaviour, idempotency, ordering, paging, process options, handlers and folder names follow
+   Boomi best practice. Each is listed as a numbered consideration in the plan, and the
+   architect changes any of them with `MODIFY PLAN`.
 5. **Designs each integration from Boomi's perspective** (not as an as-is copy), as one
    `MAIN_` process per integration plus `Common_` subprocesses for shared logic. It proves
    that nothing in the source was missed (coverage check).
@@ -129,10 +131,13 @@ The authoritative mapping specification for IIB, webMethods and Celigo is
 - **One `MAIN_` process per integration.** It holds all of that integration's logic and
   mappings. Only logic shared by 2+ integrations becomes a `Common_` subprocess.
 - **One Map per input message.** Field-level lookups and external calls go inside the map.
-- **Ask once, then automate.** `/migration-plan` asks for everything in one batch. After
-  `APPROVE PLAN`, `/migrate` runs end to end, never loops back to planning and never asks
+- **Standards, not questions.** `/migration-plan` asks nothing: it applies the standard
+  defaults ([production standards §8](.github/boomi-production-standards.md)) and lists every one
+  as a consideration. `MODIFY PLAN: <id> <change>` changes any of them, several per message.
+  After `APPROVE PLAN`, `/migrate` runs end to end, never loops back to planning and never asks
   design questions.
-- **Human gates:** `YES MIGRATE` (scope) and `APPROVE PLAN` (design). Deployment is a separate,
+- **Human gates:** `YES MIGRATE` (scope) and `APPROVE PLAN` (design, after any `MODIFY PLAN`
+  changes). Deployment is a separate,
   explicit step.
 - **Traceability:**
   - every Boomi component maps back to its source step;
@@ -145,10 +150,10 @@ The authoritative mapping specification for IIB, webMethods and Celigo is
 
 | Step | Command | Result |
 |---|---|---|
-| 1. Connect | `/source-connect` or `/repo-connect` | The platform and folder are chosen (or a repo cloned), and the project short name used as folder prefix is confirmed. Writes `.migration-staging/_inventory/` |
+| 1. Connect | `/source-connect` or `/repo-connect` | The platform and folder are chosen (or a repo cloned), and the project short name used as folder prefix is defaulted (consideration C01). Writes `.migration-staging/_inventory/` |
 | 2. Analyze | `/analyze` | The IR is saved, with per-integration GREEN / AMBER / RED scores, the flow outline and the gap report (BUILDABLE / REVIEW / BLOCKED) |
 | 3. Select | `/select-flows` | The scope for this wave, by number, range, controller or score. Gate: **`YES MIGRATE`** |
-| 4. Plan | `/migration-plan` | One batch of questions, frozen handler config, the blueprint for each interface and a passing coverage check. Gate: **`APPROVE PLAN`** |
+| 4. Plan | `/migration-plan` | Standard defaults applied (no questions), the considerations list, the blueprint for each interface and a passing coverage check. Change anything with **`MODIFY PLAN`**. Gate: **`APPROVE PLAN`** |
 | 5. Migrate | `/migrate` | Step 0 creates the output folders. Components are generated, quality-gated and pushed in dependency order, then validated automatically |
 | 6. Re-push | `/push` | Choice-driven re-push of pending, new, changed or single components |
 | 7. Deploy | `/deploy` | STG, then PROD. Checks that the handler Process Route is deployed and that no placeholder credentials remain |
@@ -156,7 +161,7 @@ The authoritative mapping specification for IIB, webMethods and Celigo is
 
 ```
 /source-connect | /repo-connect → /analyze → /select-flows (YES MIGRATE)
-   → /migration-plan (questions → handlers → blueprint → coverage PASS → APPROVE PLAN)
+   → /migration-plan (defaults → considerations → blueprint → coverage PASS → MODIFY PLAN … → APPROVE PLAN)
    → /migrate (Step 0 folders → generate → quality gate → push → validate)
    → /push (only if needed) → /deploy → /unittest · /document · /debug
 ```
@@ -169,12 +174,12 @@ its arguments (e.g. `/deploy OrderMgmt_CreateOrder --env stg`).
 | Command | Purpose |
 |---|---|
 | `/setup-environment` | Check and set up Python, `.venv` and packages, `.env` and handler settings, VS Code settings, prompt files and skills; optional Boomi connection test. Reports READY / NOT READY |
-| `/source-connect` | Pick a source platform and subfolder. Confirms the project and short name for output-folder prefixes |
+| `/source-connect` | Pick a source platform and subfolder (detected when unambiguous). Defaults the project short name used as output-folder prefix |
 | `/repo-connect` | Clone a Git repo (or copy a local checkout) into the platform's source folder: shallow, git-ignored, commit SHA recorded. Then continues like `/source-connect` |
 | `/analyze` | Parse into the IR, score each integration, write the outline and the gap report |
 | `/feasibility-detail` | Deep-dive one integration beyond its summary score |
 | `/select-flows` | Choose this wave's integrations. Gate: `YES MIGRATE` |
-| `/migration-plan` | Ask for missing information, freeze handlers, design the blueprint, pass the coverage check. Gate: `APPROVE PLAN` |
+| `/migration-plan` | Apply standard defaults, list the considerations, design the blueprint, pass the coverage check. `MODIFY PLAN` to change; gate: `APPROVE PLAN` |
 | `/migrate` | Step 0 folders, then generate, quality-gate, push in dependency order and validate |
 | `/mapping` | Build or fix one Boomi Map from the source mappings |
 | `/push` | Explicit, choice-driven push |
@@ -209,11 +214,26 @@ Every parser has a CLI with `--json` (the IR) and `--outline` (a readable step t
 |---|---|---|
 | **BLOCKER** | Core logic unknown: trigger, source/target system, data contract, a step's behaviour, mapping rules, a called service / subflow / module / script that isn't there, RED patterns | The integration is **not built**. It is listed with what the architect must supply |
 | **PLACEHOLDER** | Connection properties, credentials, endpoints, environment / process-property values | Built with `<PLACEHOLDER_*>` values and tracked in the validation report |
-| **REVIEW** | Custom code that is present and will be translated, built-ins, Common_ candidates, health endpoints, PDF-reconstructed text | Built once the architect accepts it at `/migration-plan` |
+| **REVIEW** | Custom code that is present and will be translated, built-ins, Common_ candidates, health endpoints, PDF-reconstructed text | Built with the standard handling for its category, listed as a consideration (change it with `MODIFY PLAN`) |
 | **INFO** | Defaults applied (e.g. standard error handling) | Informational |
 
-A BLOCKED `Common_` blocks every integration that uses it. The architect's answers are
-recorded with `build_readiness.py resolve --gap <id> --answer "..."`. They are never defaulted.
+A BLOCKED `Common_` blocks every integration that uses it. Project-wide gaps apply to all
+integrations unless `MODIFY PLAN: <gap id> applies to MAIN_x` narrows them. Blockers are not
+asked one by one: the plan lists each with what it needs, and
+`MODIFY PLAN: <gap id> <information>` supplies it. They are never defaulted.
+
+### Changing the plan
+
+```
+MODIFY PLAN: C09 5 retries with 30 s back-off for MAIN_NightlySync; C01 OrderMgmt
+MODIFY PLAN: G64706d Match ERP orders to CRM accounts by customerNo; skip CANCELLED orders
+MODIFY PLAN: G9ef0ab applies to MAIN_NightlySync
+MODIFY PLAN: C03 error handler Process Route 1a2b…, key ERROR, property map …
+APPROVE PLAN
+```
+
+Each change runs `plan_considerations.py set` / `scope` (and, for handlers, updates `.env` and
+re-runs `handler_config.py auto`). Copilot then shows only what changed.
 
 ## Production design standard
 
@@ -252,7 +272,7 @@ Projects that already have a common error handler and/or audit handler call them
 **Process Route**. Configure them once in `.env`:
 
 ```
-ERROR_HANDLER_MODE=process_route          # or placeholder (no handler) — blank = ask at /migration-plan
+ERROR_HANDLER_MODE=process_route          # or placeholder (no handler) — blank = placeholder slots by default
 ERROR_HANDLER_PROCESS_ROUTE_ID=<guid>
 ERROR_HANDLER_ROUTE_KEY=<key>
 AUDIT_HANDLER_MODE=process_route
@@ -291,7 +311,8 @@ migration-output/
   OrderMgmt_Shared/               Common_ subprocesses and connections / profiles shared by 2+ interfaces
 ```
 
-- **Prefix:** `<ProjectShort>` is confirmed by the architect at connect time, never invented.
+- **Prefix:** `<ProjectShort>` defaults to the source subfolder's short name at connect time and
+  can be changed with `MODIFY PLAN: C01 …` until Step 0.
 - **Interface name:** `<Interface>` is the `MAIN_` name without the prefix.
 - **Blocked interfaces** get no folder.
 - **Shared components** are pushed first and resolved across folders.
@@ -364,7 +385,7 @@ requirements.txt                   Python packages (installed into .venv by /set
 | Source parsers | `iib_ir_adapter.py` (+ `iib_msgflow_parser.py`, `iib_esql_parser.py`, `iib_javacompute_scanner.py`, `iib_dfdl_parser.py`, `iib_scorer.py`), `webmethods_parser.py`, `celigo_parser.py`, `tibco_parser.py`, `microservice_parser.py`, `tdd_parser.py` |
 | Shared model | `common_ir.py` |
 | Connect & layout | `repo_connect.py`, `output_layout.py` (session, project short name, plan key, Step 0), `scaffold.py` (manual folder creation) |
-| Gaps & coverage | `build_readiness.py`, `coverage_verifier.py` |
+| Gaps, defaults & coverage | `build_readiness.py` (incl. `apply-defaults`, `attribute`), `plan_considerations.py`, `coverage_verifier.py` |
 | Handlers & quality | `handler_config.py`, `process_quality.py` |
 | Build & push | `component_registry.py`, `placeholder_registry.py`, `dependency_resolver.py` (incl. cross-folder dependencies and the quality gate), `boomi_push.py`, `boomi_pull.py` |
 | Validate & operate | `migration_validator.py`, `boomi_deploy.py`, `boomi_undeploy.py`, `boomi_logs.py`, `boomi_folder.py`, `boomi_branch.py`, `boomi_marketplace.py`, `boomi_env_check.py` |

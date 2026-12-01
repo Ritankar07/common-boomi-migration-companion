@@ -1,7 +1,8 @@
 ---
 name: migration-plan
-description: "Generate the full migration blueprint for selected flows/services/integrations; requires APPROVE PLAN"
+description: "Design the Boomi migration for the selected integrations using industry-standard defaults, list every consideration, then APPROVE PLAN or MODIFY PLAN"
 agent: agent
+argument-hint: "[integration names]"
 ---
 
 # /migration-plan
@@ -9,8 +10,15 @@ agent: agent
 ## Goal
 Turn each selected item's `IntegrationIR` (from `/analyze`, regardless of source platform)
 into a human-readable migration blueprint — the direct input to `/migrate` — and get
-explicit architect sign-off before any Boomi component is generated. Renamed from the
-original `/plan`; now source-agnostic, with per-platform behavior in `.github/sources/`.
+explicit architect sign-off before any Boomi component is generated. Per-platform behaviour is
+in `.github/sources/`.
+
+**Don't ask questions.** Design decisions follow industry-standard Boomi practice
+(`.github/boomi-production-standards.md`, §8 "Standard defaults"). Every decision taken on the
+architect's behalf is listed as a numbered **consideration** in the plan. The architect reviews
+the list and changes anything with **`MODIFY PLAN`** instead of answering questions one by one.
+Missing *logic* is still never invented: those integrations are listed as "Not built -
+information needed", and `MODIFY PLAN` supplies the information when the architect has it.
 
 ## Source guide (load first)
 Take the session's `source_type` (set by `/source-connect`; also the `source_type` in `.migration-staging/_inventory/session.json`, also the first line of `.migration-staging/_inventory/repo-inventory.md`), then load
@@ -27,34 +35,29 @@ Boomi developer's modular, production-grade design, not a mechanical translation
 1. Read `.migration-staging/_inventory/selected-flows.md`, `MigrationPlan/readiness.json` and
    `MigrationPlan/gap-report.md` (written by `/analyze`).
 
-1a. **Ask for everything that is missing, in one batch, before designing.** Use AskUserQuestion
-   (several questions if needed, one round) and **never default or guess** an answer:
-   - **Handlers.** Run `python scripts/handler_config.py status`. If `ERROR_HANDLER_MODE` /
-     `AUDIT_HANDLER_MODE` is blank, ask: does the project have a common error handler and/or
-     audit handler? If yes, ask for the Process Route component ID, the route key(s) and the
-     properties the handler reads (the `HANDLER_PROPERTY_MAP` contract). If no, placeholder
-     Notify slots are used. Ask the architect to update `.env`, or record the answers there
-     yourself if they ask you to. Then run `handler_config.py verify --flow-name <name>`
-     (Process Route) or `freeze` (placeholder only). Do not continue until `handlers.json` is
-     written. If `verify` reports a missing route key or an unreadable component, ask again.
-   - **Blockers.** For every BLOCKER in the gap report, ask for the specific missing information
-     (the gap's text says what). Record each answer with
-     `python scripts/build_readiness.py resolve --flow-name <name> --gap <id> --answer "<answer>"`.
-     If the architect doesn't have it, the integration stays BLOCKED.
-   - **REVIEW items.** Show them (custom code to translate, PDF-reconstructed text, ...) and ask
-     the architect to accept each one (`build_readiness.py accept --integration <MAIN_x>`) or
-     to supply corrections.
-   - **Project-wide gaps.** Ask which integration(s) they apply to.
-   - **Other design-relevant facts** the source doesn't state but production design needs,
-     asked only when they matter for this integration: expected volumes / batch sizes,
-     duplicate-message behaviour (idempotency key), ordering, SLA / timeout, whether a failure
-     should fail the execution or continue. Never ask for values that are placeholders
-     (connection properties, credentials, endpoints).
+1a. **Apply the standard defaults (no questions).** Run, in this order:
+   ```
+   python scripts/build_readiness.py apply-defaults --flow-name <plan-key>
+   python scripts/handler_config.py auto --flow-name <plan-key>
+   python scripts/plan_considerations.py build --flow-name <plan-key>
+   ```
+   - `apply-defaults` gives every REVIEW item its standard handling and accepts it, and applies
+     project-wide gaps to all integrations. BLOCKERs stay BLOCKED: they are listed, not asked.
+   - `handler_config.py auto` uses the project's error / audit handlers when `.env` configures
+     them and they verify in Boomi, otherwise placeholder Notify slots, and says why. It writes
+     `handlers.json`. Don't ask whether the project has handlers.
+   - `plan_considerations.py build` writes `considerations.md` / `.json`: the output-folder
+     prefix (C01), handlers (C03, C04), the standard design decisions per trigger type
+     (C02, C05-C19), unknown values (C21), review items with their handling, and the
+     not-built gaps with what each needs.
+   Design facts the source doesn't state (volumes, idempotency key, ordering, timeouts, failure
+   behaviour) take the defaults in the considerations. Where the source *does* state them, the
+   source wins: say so in that integration's blueprint.
 
 2. **Redesign from the Boomi perspective, where it helps.** The plan is NOT a one-for-one
    copy of the source. Analyze the source structure first, then design the best native Boomi
    solution; state every redesign (what changed and why) in the blueprint so the architect
-   can accept or reject it at `APPROVE PLAN`. Business behavior is preserved; source
+   can accept it with `APPROVE PLAN` or change it with `MODIFY PLAN`. Business behavior is preserved; source
    structure is not sacred. Source-specific redesign guidance is in the source guide.
    - **webMethods:** read the IR `consolidation` block
      (`python scripts/webmethods_parser.py <pkg> --json`) as the *proposed* grouping:
@@ -182,14 +185,47 @@ Boomi developer's modular, production-grade design, not a mechanical translation
      without appearing here first.
    - **Dependency declarations** — which other planned components this one will reference
      by componentId (feeds `/migrate`'s dependency resolution directly).
-   - **Open questions** — anything the parser/IR couldn't resolve confidently; per
-     "Important Operating Principles", never guessed at.
+   - **Considerations** — the rows of `considerations.md` that apply to this integration
+     (its effective decisions, including any `MODIFY PLAN` changes). There is no "open
+     questions" section: what isn't known is either a default listed here or a not-built gap.
 
-7. Present all blueprints together, then ask the architect to review.
+7. **Present the plan in this order**, compactly:
+   1. a summary table: integration | trigger type | status (BUILD / NOT BUILT) | components;
+   2. the **Considerations** (the content of `considerations.md`), so the architect sees every
+      default in one place;
+   3. "Not built - information needed", if any;
+   4. the blueprints (or a link to each `blueprint-<MAIN_x>.md` when there are many).
+   End with the options:
+   ```
+   APPROVE PLAN                       build everything marked BUILD
+   MODIFY PLAN: <id> <change>; ...     change considerations (several in one message)
+   MODIFY PLAN: <G-id> <information>   supply the logic a not-built integration needs
+   ```
 
-8. Require the architect's next message to contain the literal phrase **`APPROVE PLAN`**
-   before proceeding. Partial approval (approve some, hold others) is allowed — track
-   per-item approval state.
+8. **Handle `MODIFY PLAN`** (repeat as often as the architect wants; never re-ask the rest):
+   - Each `C..` change: `python scripts/plan_considerations.py set --flow-name <key> --id C09 --value "<change>" [--integration MAIN_x]`
+     ("for MAIN_x" in the message limits it to that integration).
+   - `C01` (folder prefix): the same command with a short name or `standalone`.
+   - `C03` / `C04` (handlers): write the Process Route ID, route key(s) and `HANDLER_PROPERTY_MAP`
+     the architect gave into `.env` (IDs and keys only — never credentials), then
+     `handler_config.py auto` and `plan_considerations.py build`.
+   - A gap id with information: `plan_considerations.py set --id G1a2b3c --value "<information>"`.
+     A blocker resolved this way makes that integration buildable; design it now.
+   - "G1a2b3c applies to MAIN_x": `plan_considerations.py scope --id G1a2b3c --integration MAIN_x`.
+   - A free-text change that names no id ("use 5 retries for the nightly job", "don't build
+     MAIN_X in this wave"): map it to the matching consideration or to the wave selection, say
+     which, and apply it.
+   - A change to the design itself (a different grouping, another connector, a different map
+     split): update the blueprint and the coverage matrix, and re-run
+     `coverage_verifier.py check` until it PASSES.
+   Then show **only what changed** (the updated considerations rows and any blueprint sections
+   affected) and the same three options. A `MODIFY PLAN` change that contradicts the
+   production standard (e.g. logging payloads, no Try/Catch) is applied only after stating the
+   consequence in one line; the quality gate's mandatory checks still apply.
+
+8a. **`APPROVE PLAN`** must appear literally in the architect's message before proceeding.
+   Partial approval ("APPROVE PLAN for MAIN_A, MAIN_B") is allowed — track per-item approval
+   state.
 
 9. Write approved blueprints to `.migration-staging/<plan-key>/MigrationPlan/blueprint-<MAIN_name>.md`, one
    per interface (copied into each interface's own folder at `/migrate` Step 0), using `templates/blueprint-template.md` as the structure.
@@ -198,10 +234,15 @@ Boomi developer's modular, production-grade design, not a mechanical translation
    blueprint(s)."
 
 ## Notes
-- The only AtomSphere API call here is the read-only `handler_config.py verify`, which pulls
-  the configured Process Route component(s). Blueprint generation is otherwise local.
-- `APPROVE PLAN` approves building the BUILDABLE and accepted components only. Blocked ones
-  stay listed until their gaps are resolved; re-run `/migration-plan` for them later.
+- The only AtomSphere API call here is the read-only verification inside `handler_config.py
+  auto`, which pulls the configured Process Route component(s). Blueprint generation is
+  otherwise local.
+- `APPROVE PLAN` approves building the BUILDABLE components (REVIEW items carry their standard
+  handling). Not-built ones stay listed until `MODIFY PLAN` supplies what they need — now or
+  in a later `/migration-plan`.
+- `/migrate` builds from the effective considerations
+  (`plan_considerations.py effective --id <C..> --integration <MAIN_x>`), so a `MODIFY PLAN`
+  change is always honoured.
 - This is the one command in the pipeline that most benefits from architect attention: once
   `APPROVE PLAN` is given, `/migrate` proceeds automatically end-to-end per "Prefer
   automation" — get the plan right here rather than expecting to redirect mid-migration.

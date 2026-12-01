@@ -61,9 +61,10 @@ worst dimension. Tiers for a TDD mostly measure **design completeness**, not leg
   verification treats every TDD step, mapping, connection, contract and integration as a source
   item that must map to a Boomi component (or be merged/native/dropped with a reason).
 - **Ambiguity → gap report.** `/analyze` lists ambiguous steps, missing triggers, missing
-  schemas, missing error design and unnamed systems. `/migration-plan` asks the architect for
-  each blocker. A blocker that stays unanswered keeps that integration unbuilt, and `/migrate`
-  never asks.
+  schemas and unnamed systems. `/migration-plan` lists each blocker in the plan's considerations
+  instead of asking; the architect supplies it with `MODIFY PLAN: <gap id> <information>`. A
+  missing error design takes the standard defaults (C06-C09). A blocker without information
+  keeps that integration unbuilt, and `/migrate` never asks.
 - **Feedback loop.** After `/migrate`, `/document` produces the **as-built** TDD from
   `templates/tdd-template.md`; reconcile it with the source TDD (the TDD remains the authority
   for requirements; the as-built TDD records what Boomi actually implements and the placeholders

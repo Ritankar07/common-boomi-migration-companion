@@ -12,8 +12,9 @@ build). `scripts/process_quality.py` enforces the mechanical parts before anythi
 | Connection properties, credentials, endpoints, hosts, queue/topic names, environment values, process-property values | **Built.** Value is `<PLACEHOLDER_*>` (via `placeholder_registry.record`), set later by environment extensions. |
 | Trigger, source/target system, input/output data contract, the business logic of any step, a called service that isn't available, mapping rules | **Not built.** The integration is `BLOCKED` in `readiness.json`. The gap is reported with what the architect must supply. **No skeleton, no dummy process, no "NOT IMPLEMENTED" shapes.** |
 
-`build_readiness.py` classifies every gap; `/migration-plan` resolves blockers only with the
-architect's answers. A process that cannot be built completely is reported, not stubbed.
+`build_readiness.py` classifies every gap. Blockers are resolved only with information the
+architect supplies (`MODIFY PLAN`), never by default. A process that cannot be built completely
+is reported, not stubbed. Everything else follows the standard defaults in §8.
 
 ## 2. Modular structure
 
@@ -133,3 +134,36 @@ Shape labels say what the step does in business terms.
   environment and never deploys them on the project's behalf.
 - A process containing a Process Route step can't be packaged in a process library,
   integration pack or bundle.
+
+## 8. Standard defaults (plan considerations)
+
+`/migration-plan` applies these instead of asking, and lists each as a numbered consideration
+(`scripts/plan_considerations.py`, which encodes this table). The source wins where it states
+the behaviour; `MODIFY PLAN: <id> <change>` overrides any of them, for all integrations or
+`for MAIN_x`.
+
+| Id | Area | Applies to | Default |
+|---|---|---|---|
+| C01 | Output folders | all | Prefix = the source subfolder's suggested short name (`<Short>_<Interface>`); `standalone` = no prefix |
+| C02 | Process structure | all | `LISTENER_` (API / listener only) → `MAIN_` → `Common_` for logic used by 2+ integrations (§2) |
+| C03 / C04 | Error / audit handler | all | The project's handlers via Process Route when `.env` configures them and they verify; otherwise `[PLACEHOLDER]` Notify slots (§4) |
+| C05 | Correlation id | all | Boomi execution id, unless the source message carries a business correlation id |
+| C06 | Error behaviour | API | JSON error body; 4xx validation / business, 500 technical, 503 / 504 downstream unavailable / timeout; no stack traces |
+| C07 | Error behaviour | event / listener | The message fails the execution after AUDIT ERROR + ERROR HANDLER, so the listener's redelivery / dead-letter policy applies |
+| C08 | Error behaviour | scheduled / batch | Failing documents caught individually; execution marked failed; successful documents not rolled back |
+| C09 | Retries | all | Connector-level: HTTP / network 3; database writes 1 only if idempotent; transformations never (§3) |
+| C10 | Timeouts | all | Connect 10 s; read 25 s in API integrations, 120 s in event / batch |
+| C11 | Idempotency | event, batch | Natural business key: upsert, or Cross Reference / Document Cache / target lookup before insert (§5) |
+| C12 | Idempotency | API | None beyond HTTP semantics (GET / PUT / DELETE idempotent; POST as in the source) |
+| C13 | Ordering | all | Preserved only where the source enforced it (that listener: `allowSimultaneous=false`) |
+| C14 | Volumes and paging | all | All queries paged; Flow Control (100 per unit) only where the source batches or shows large volumes |
+| C15 | Delta state | batch | `lastsuccessful` date parameter or a persisted process property; never a hard-coded date |
+| C16 | Process options | all | Boomi's recommendation per start-step type (`references/components/process_component.md`); `workload=general` |
+| C17 | Logging and data protection | all | No payload logging; credentials and environment values via extensions |
+| C18 | Connectors and mapping | all | HTTP Client for REST / HTTP; Marketplace connector when one exists; one Map per input message |
+| C19 | Naming | all | §6 |
+| C20 | Trigger type unknown | those integrations | The event / listener defaults (C07, C11) |
+| C21 | Unknown values | all | `<PLACEHOLDER_*>`, set later by environment extensions |
+| G… | Review items | as listed | Standard handling per category (`build_readiness.DEFAULT_HANDLING`), e.g. custom code translated per the source guide, health endpoints dropped |
+| G… | Project-wide gaps | all integrations | Applied to every integration until `MODIFY PLAN: G… applies to MAIN_x` narrows it |
+| G… | Blockers | as listed | **Not defaulted.** Listed as "Not built - information needed" |
