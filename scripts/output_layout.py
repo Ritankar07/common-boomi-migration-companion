@@ -144,6 +144,14 @@ def step0(key: str, interfaces: list[str] | None = None) -> list[dict]:
         for bp in staged.glob("blueprint*.md"):
             if bp.name == "blueprint.md" or any(m in bp.name for m in members):
                 shutil.copy2(bp, mp / bp.name)
+        asis = staged.parent / "AsIs"          # /as-is-doc output, if it was run
+        if asis.is_dir():
+            picked = [f for f in asis.iterdir() if f.is_file() and (
+                f.stem in ("as-is-overview", "as-is-landscape") or any(f.stem == f"as-is-{m}" for m in members))]
+            if picked:
+                (root / "Documentations" / "as-is").mkdir(parents=True, exist_ok=True)
+                for f in picked:
+                    shutil.copy2(f, root / "Documentations" / "as-is" / f.name)
         meta = {
             "project_name": s.get("project_name", ""), "project_short": s.get("project_short", ""),
             "part_of_project": bool(s.get("part_of_project")), "source_type": s.get("source_type"),

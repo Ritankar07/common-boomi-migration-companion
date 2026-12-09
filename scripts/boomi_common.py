@@ -100,11 +100,19 @@ def load_config() -> dict[str, str]:
     return config
 
 
+def api_token_user(username: str) -> str:
+    """With a Boomi API token, the Basic-auth user is BOOMI_TOKEN.<username> (as in the official
+    Boomi Companion scripts, references/apim/api-gateway/api_convention.md). .env holds the
+    plain username; a value that already has the prefix is kept as is."""
+    username = username.strip()
+    return username if username.startswith("BOOMI_TOKEN.") else f"BOOMI_TOKEN.{username}"
+
+
 def auth_headers(config: dict[str, str] | None = None) -> dict[str, str]:
     """Build Basic Auth headers for the AtomSphere API. Token is base64-encoded here only,
     at call time — never stored encoded, never logged."""
     config = config or load_config()
-    username = config["BOOMI_USERNAME"]
+    username = api_token_user(config["BOOMI_USERNAME"])
     token = config["BOOMI_API_TOKEN"]
     account_id = config["BOOMI_ACCOUNT_ID"]
     raw = f"{username}:{token}".encode("utf-8")

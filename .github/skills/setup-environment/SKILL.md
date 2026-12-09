@@ -25,6 +25,11 @@ checks yourself in the terminal; don't just describe them.
    ```
    python scripts/setup_environment.py
    ```
+   If Python stops with `No module named 'encodings'`: when it is `.venv`'s Python, `--fix`
+   recreates `.venv` (step 2). When even `python --version` fails, `PYTHONHOME` / `PYTHONPATH`
+   is set or the Python install is broken: have the user run `set PYTHON` in Command Prompt,
+   remove those variables (System Properties → Environment Variables) or repair Python, then
+   restart VS Code. Don't try to work around it in scripts.
    On Windows the terminal is Command Prompt (`cmd.exe`), not PowerShell: use cmd syntax only
    (`set NAME=value`, `copy`, `.venv\Scripts\activate.bat`), never PowerShell cmdlets. If
    `python` is not found, try `py -3.14 scripts/setup_environment.py` (or `py -3`). If neither
@@ -71,9 +76,10 @@ checks yourself in the terminal; don't just describe them.
 
 5. **Confirm the slash commands.** The script lists every command it found. Tell the user to type
    `/` in Copilot Chat with **Agent** selected in the mode picker. They should see:
-   `/setup-environment`, `/source-connect`, `/repo-connect`, `/analyze`, `/feasibility-detail`,
-   `/select-flows`, `/migration-plan`, `/migrate`, `/mapping`, `/push`, `/pull-component`,
-   `/deploy`, `/unittest`, `/document`, `/debug`, `/marketplace`, `/sync-references`, `/tidy`.
+   `/setup-environment`, `/source-connect`, `/repo-connect`, `/analyze`, `/as-is-doc`,
+   `/feasibility-study`, `/select-flows`, `/migration-plan`, `/migrate`, `/mapping`, `/push`,
+   `/pull-component`, `/deploy`, `/boomi-apim`, `/unittest`, `/document`, `/debug`, `/marketplace`,
+   `/sync-references`, `/tidy`.
    If they don't appear: the window wasn't reloaded, VS Code or the Copilot Chat extension is
    out of date, or an organisation policy disables prompt files / agent mode.
 

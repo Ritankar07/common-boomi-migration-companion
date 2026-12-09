@@ -42,12 +42,35 @@ def _extract_component_id(response_text: str) -> str | None:
     return m.group(1) if m else None
 
 
+def refusal_reason(body: bytes) -> str | None:
+    """Components the platform rules say must never be pushed from here
+    (references/components/certificate_component.md, rest_connection_component.md)."""
+    text = body.decode("utf-8", errors="replace")
+    root = re.search(r"<(?:\w+:)?Component\b[^>]*>", text)
+    if root and re.search(r'\btype="certificate"', root.group(0)):
+        return ("certificate components are uploaded by a user in the Boomi UI, never created or pushed "
+                "from generated XML")
+    if re.search(r'<OAuth2Config\b', text):
+        return ("OAuth 2.0 connections are created by a user in the Boomi UI and found through connection "
+                "discovery; a generated or pulled OAuth connection is never pushed (its clientSecret would "
+                "be overwritten)")
+    return None
+
+
 def push_component(component_path: Path, folder_id: str, existing_component_id: str | None = None) -> dict:
+    body = component_path.read_bytes()
+    reason = refusal_reason(body)
+    if reason:
+        result = {"component_file": str(component_path), "folder_id": folder_id,
+                  "action": "refused", "status_code": 0, "success": False,
+                  "component_id": existing_component_id, "error": reason}
+        common.log_activity("boomi_push", result)
+        print(f"REFUSED {component_path.name}: {reason}", file=sys.stderr)
+        return result
     config = common.load_config()
     base_url = common.api_base_url(config)
     account_id = config["BOOMI_ACCOUNT_ID"]
     headers = common.auth_headers(config)
-    body = component_path.read_bytes()
 
     if existing_component_id:
         url = f"{base_url}/api/rest/v1/{account_id}/Component/{existing_component_id}/update"

@@ -4,7 +4,7 @@ iib_javacompute_scanner, and iib_dfdl_parser into a single GREEN/AMBER/RED score
 per the rubric in .github/copilot-instructions.md.
 
 A flow's score is the maximum severity across every artifact it contains. This module is a
-library (used by /analyze and /feasibility-detail) and also runnable standalone against a
+library (used by /analyze and /feasibility-study) and also runnable standalone against a
 flow's already-generated parser JSON files for ad-hoc re-scoring.
 
 Usage (library):

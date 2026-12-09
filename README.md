@@ -79,6 +79,9 @@ required.
 7. **Pushes them in dependency order.** Real componentIds are substituted into the components
    that depend on them, and the quality gate refuses anything below standard.
 8. **Validates automatically,** then deploys and documents on request.
+9. **Optionally documents the source as-is** (`/as-is-doc`), checks **Boomi feasibility**
+   against the official references (`/feasibility-study`), and puts the deployed APIs under
+   **Boomi API management** (`/boomi-apim`).
 
 ## Supported sources
 
@@ -113,11 +116,13 @@ The authoritative mapping specification for IIB, webMethods and Celigo is
                   steps (with structure) · field mappings · connections · contracts ·
                   consolidation (one MAIN_ per integration, Common_ for shared logic) · gaps
                                               |
+     asis_doc (/as-is-doc) · feasibility_report (/feasibility-study, cites references/)
+                                              |
        build_readiness ─ coverage_verifier ─ handler_config ─ blueprint (APPROVE PLAN)
                                               |
     output_layout step0 → generate → process_quality gate → dependency_resolver push
                                               |
-                       migration_validator → /deploy → /document · /unittest
+                       migration_validator → /deploy → /boomi-apim · /document · /unittest
 ```
 
 ## Design principles
@@ -152,18 +157,21 @@ The authoritative mapping specification for IIB, webMethods and Celigo is
 |---|---|---|
 | 1. Connect | `/source-connect` or `/repo-connect` | The platform and folder are chosen (or a repo cloned), and the project short name used as folder prefix is defaulted (consideration C01). Writes `.migration-staging/_inventory/` |
 | 2. Analyze | `/analyze` | The IR is saved, with per-integration GREEN / AMBER / RED scores, the flow outline and the gap report (BUILDABLE / REVIEW / BLOCKED) |
+| 2a. Document as-is (optional) | `/as-is-doc` | Overview and one page per integration with a simple flow diagram, steps, ingress / egress and downstream calls; draw.io diagrams on request |
+| 2b. Feasibility (recommended) | `/feasibility-study` | Per-integration verdict checked against the Boomi references, with complexity, blockers, conditions and indicative effort |
 | 3. Select | `/select-flows` | The scope for this wave, by number, range, controller or score. Gate: **`YES MIGRATE`** |
 | 4. Plan | `/migration-plan` | Standard defaults applied (no questions), the considerations list, the blueprint for each interface and a passing coverage check. Change anything with **`MODIFY PLAN`**. Gate: **`APPROVE PLAN`** |
 | 5. Migrate | `/migrate` | Step 0 creates the output folders. Components are generated, quality-gated and pushed in dependency order, then validated automatically |
 | 6. Re-push | `/push` | Choice-driven re-push of pending, new, changed or single components |
 | 7. Deploy | `/deploy` | STG, then PROD. Checks that the handler Process Route is deployed and that no placeholder credentials remain |
+| 7a. API management | `/boomi-apim` | APIM plan with defaults (`MODIFY APIM`, `APPROVE APIM`): gateway plan, authentication, consumers and keys; or an API Control Plane product, or Cloud API Management service |
 | 8. Test & document | `/unittest`, `/document` | Test cases, API test data, Postman collections, and the TDD / mapping spec / migration report (Markdown or Confluence) |
 
 ```
-/source-connect | /repo-connect → /analyze → /select-flows (YES MIGRATE)
+/source-connect | /repo-connect → /analyze [→ /as-is-doc] [→ /feasibility-study] → /select-flows (YES MIGRATE)
    → /migration-plan (defaults → considerations → blueprint → coverage PASS → MODIFY PLAN … → APPROVE PLAN)
    → /migrate (Step 0 folders → generate → quality gate → push → validate)
-   → /push (only if needed) → /deploy → /unittest · /document · /debug
+   → /push (only if needed) → /deploy → /boomi-apim (API integrations) → /unittest · /document · /debug
 ```
 
 ## Slash commands
@@ -177,7 +185,8 @@ its arguments (e.g. `/deploy OrderMgmt_CreateOrder --env stg`).
 | `/source-connect` | Pick a source platform and subfolder (detected when unambiguous). Defaults the project short name used as output-folder prefix |
 | `/repo-connect` | Clone a Git repo (or copy a local checkout) into the platform's source folder: shallow, git-ignored, commit SHA recorded. Then continues like `/source-connect` |
 | `/analyze` | Parse into the IR, score each integration, write the outline and the gap report |
-| `/feasibility-detail` | Deep-dive one integration beyond its summary score |
+| `/as-is-doc` | Optional. As-is documentation of the source after `/analyze`, with simple flow diagrams; offers draw.io diagrams (data flows, orchestration, ingress / egress, downstream calls) |
+| `/feasibility-study` | Can the selected integrations be built in Boomi? Verdict per integration, checked against the official Boomi references, with complexity, blockers, conditions and indicative effort |
 | `/select-flows` | Choose this wave's integrations. Gate: `YES MIGRATE` |
 | `/migration-plan` | Apply standard defaults, list the considerations, design the blueprint, pass the coverage check. `MODIFY PLAN` to change; gate: `APPROVE PLAN` |
 | `/migrate` | Step 0 folders, then generate, quality-gate, push in dependency order and validate |
@@ -185,11 +194,12 @@ its arguments (e.g. `/deploy OrderMgmt_CreateOrder --env stg`).
 | `/push` | Explicit, choice-driven push |
 | `/pull-component` | Pull an existing AtomSphere component to modify it |
 | `/deploy` | Package and deploy to STG / PROD |
+| `/boomi-apim` | API management for deployed APIs: Boomi API Gateway (plans, authentication, applications, keys), API Control Plane (products, subscriptions) or Cloud API Management. `MODIFY APIM` / `APPROVE APIM` |
 | `/unittest` | Test cases, Boomi Test mode checklist, API test data and Postman export |
 | `/document` | As-built TDD, mapping spec and migration report → Markdown or Confluence |
 | `/debug` | Fetch execution logs and map the failure back to the source construct |
 | `/marketplace` | Search Boomi Marketplace before hand-building a connector |
-| `/sync-references` | Refresh the local copy of the official Boomi reference docs |
+| `/sync-references` | Refresh `references/` from `OfficialBoomi/bc-integration` and `bc-apim` (zip files or download) |
 | `/tidy` | Clean up stale working files (with confirmation) |
 
 ## What each parser extracts
@@ -330,7 +340,7 @@ You need VS Code (current release) with GitHub Copilot, and Python 3.10 – 3.14
    everything else.
 4. Select the `.venv` interpreter (`Ctrl+Shift+P` → **Python: Select Interpreter**), fill in
    `.env` yourself, and run `/setup-environment` again to test the Boomi connection.
-5. Reload the window. Type `/` in chat: all 18 commands should be listed.
+5. Reload the window. Type `/` in chat: all 20 commands should be listed.
 6. Add a source (e.g. copy a package to `webmethods-source/OrderPkg/`), then run
    `/source-connect` (or `/repo-connect <git-url>`) and `/analyze`.
 
@@ -350,6 +360,7 @@ Full setup: [`SETUP-AND-EXECUTION.md`](SETUP-AND-EXECUTION.md). Full walkthrough
 | Boomi API | `BOOMI_API_URL`, `BOOMI_USERNAME`, `BOOMI_API_TOKEN` (raw; encoded at runtime), `BOOMI_ACCOUNT_ID`, `BOOMI_TARGET_FOLDER`, `BOOMI_ENVIRONMENT_ID_STG`, `BOOMI_ENVIRONMENT_ID_PROD`, `BOOMI_TEST_ATOM_ID` |
 | Handlers | `ERROR_HANDLER_*`, `AUDIT_HANDLER_*`, `HANDLER_PROPERTY_MAP`, `CORRELATION_ID_SOURCE`, `HANDLER_WAIT`, `*_ABORT_ON_FAILURE` |
 | Confluence (optional) | `CONFLUENCE_BASE_URL`, `CONFLUENCE_SPACE_KEY`, `CONFLUENCE_USER`, `CONFLUENCE_API_TOKEN` |
+| API management (optional) | Boomi API Gateway: the `BOOMI_*` credentials, nothing else. API Control Plane: `ACP_BASE_URL`, `ACP_TOKEN` (both optional). Cloud API Management: `CAM_API_KEY`, `CAM_API_SECRET`, `CAM_USERNAME`, `CAM_PASSWORD`, `CAM_AREA_UUID`, `CAM_API_URL`, `CAM_QPS` |
 
 Rules:
 - `.env` is gitignored.
@@ -365,14 +376,14 @@ Rules:
   boomi-production-standards.md    the production design standard
   sources/                         per-source guides: iib, webmethods, celigo, tibco, microservice, tdd
   prompts/                         slash commands (*.prompt.md)
-  skills/setup-environment/        the /setup-environment Agent Skill (+ any installed Boomi skills)
+  skills/                          Agent Skills: setup-environment, as-is-doc, boomi-apim
 .vscode/                           settings (prompt files, skills, instructions), recommended extensions, tasks
 iib-source/  webmethods-source/  celigo-source/  tibco-source/  microservice-source/  tdd-source/
 .migration-staging/                analysis + plan before Step 0 (session, inventory, IR, gaps, blueprints)
 migration-output/                  only .gitkeep until /migrate Step 0
 scripts/                           Python automation (see below)
 templates/                         blueprint, as-built TDD, TDD input, mapping spec
-references/                        official Boomi reference material + the migration mapping spec
+references/                        Boomi Companion references (bc-integration; apim/ from bc-apim) + the migration mapping spec
 preferred_connections.md           connection reuse registry
 requirements.txt                   Python packages (installed into .venv by /setup-environment)
 .env.template                      configuration template
@@ -390,24 +401,32 @@ requirements.txt                   Python packages (installed into .venv by /set
 | Handlers & quality | `handler_config.py`, `process_quality.py` |
 | Build & push | `component_registry.py`, `placeholder_registry.py`, `dependency_resolver.py` (incl. cross-folder dependencies and the quality gate), `boomi_push.py`, `boomi_pull.py` |
 | Validate & operate | `migration_validator.py`, `boomi_deploy.py`, `boomi_undeploy.py`, `boomi_logs.py`, `boomi_folder.py`, `boomi_branch.py`, `boomi_marketplace.py`, `boomi_env_check.py` |
+| Analysis outputs | `asis_doc.py` (`/as-is-doc`, Mermaid + draw.io), `feasibility_report.py` (`/feasibility-study`) |
+| API management | `apim.py` (`/boomi-apim`: gateway, acp, cam, plus design / openapi / apply) |
+| References | `sync_references.py` (`/sync-references`) |
 | Test & document | `export_postman.py`, `confluence_push.py` |
 
-## Official Boomi Companion skill
+## Official Boomi Companion material
 
-Boomi Companion is primarily a Claude Code plugin. For GitHub Copilot, install the standalone
-Agent Skills:
+The Boomi platform knowledge comes from the official Boomi Companion repositories, synced into
+`references/` with `/sync-references` (`scripts/sync_references.py`, from downloaded `.zip`
+files or straight from GitHub):
 
-```bash
-gh skill install OfficialBoomi/boomi-integration
-gh skill install OfficialBoomi/boomi-marketplace
-```
+| Repository | What is synced | Used by |
+|---|---|---|
+| [`OfficialBoomi/bc-integration`](https://github.com/OfficialBoomi/bc-integration) | `skills/boomi-integration/references/` → `references/` (steps, components, guides, platform entities, `BOOMI_THINKING.md`) | `/feasibility-study`, `/migration-plan`, `/migrate`, `/debug` |
+| [`OfficialBoomi/bc-apim`](https://github.com/OfficialBoomi/bc-apim) | API Gateway, API Control Plane and Cloud API Management references → `references/apim/` | `/boomi-apim` |
 
-They install to `.github/skills/<skill-name>/`. Without `gh skill`, clone
-[`OfficialBoomi/boomi-integration`](https://github.com/OfficialBoomi/boomi-integration) into
-`.github/skills/boomi-integration/`.
+`references/.last-sync` records the date and skill versions (currently boomi-integration 1.0.116
+and the APIM skills 0.0.3).
 
-`references/` holds a synced copy of the reference material, so generation and validation work
-even without the skill. Refresh it with `/sync-references`.
+Both upstream repositories are Claude Code plugins whose tools are **bash scripts**. This
+workspace doesn't install or run them: its own Python scripts do the same work on Windows
+(Command Prompt), macOS and Linux. Examples are `boomi_push.py`, `boomi_deploy.py` and
+`apim.py`, the port of the three APIM skills. Rules added upstream are carried over, such as
+refusing to push certificate components or OAuth 2.0 connections. Don't copy the upstream
+skill folders into `.github/skills/` on a machine without bash, or Copilot may try to run
+their `.sh` commands.
 
 This companion also absorbs the Java / .NET / Python capability of the earlier
 [`aina-services-interop-boomi-companion`](https://github.com/Ritankar07/aina-services-interop-boomi-companion)
@@ -425,7 +444,8 @@ It keeps the same credential model, Boomi-side scripts and governance gates.
 
 ## License
 
-Custom-built for LTM internal use. The Boomi Companion skill and reference material under
-`references/` are licensed under
-[BSD-2-Clause](https://github.com/OfficialBoomi/boomi-integration/blob/main/LICENSE) (see
-`references/LICENSE-boomi-integration.txt`).
+Custom-built for LTM internal use. The Boomi Companion reference material under `references/`
+is licensed under BSD-2-Clause by Boomi: see `references/LICENSE-bc-integration.txt`
+([bc-integration](https://github.com/OfficialBoomi/bc-integration/blob/main/LICENSE)) and
+`references/apim/LICENSE-bc-apim.txt` ([bc-apim](https://github.com/OfficialBoomi/bc-apim/blob/main/LICENSE)).
+`scripts/apim.py` is a Python port of the bc-apim scripts.

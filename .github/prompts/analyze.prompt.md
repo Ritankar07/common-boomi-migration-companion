@@ -142,8 +142,9 @@ redesign guidance and placeholder rules. Never apply another platform's guide.
 5. Write the full report to `.migration-staging/_inventory/analysis-report.md`, including the
    per-artifact/per-dimension detail behind each score, and the source platform used.
 
-6. Prompt: "Run `/select-flows` to choose which to migrate now, or `/feasibility-detail
-   <name>` for a deeper look at one first."
+6. Prompt: "Next: `/feasibility-study` to check what can be built in Boomi (verdicts,
+   blockers, effort), `/as-is-doc` for as-is documentation of the source (optional, with
+   draw.io diagrams on request), or `/select-flows` to choose this wave."
 
 ## Thorough analysis and gap discovery (all questions are settled HERE, not later)
 Analysis is the only place unknowns are discovered. Go through the source completely —

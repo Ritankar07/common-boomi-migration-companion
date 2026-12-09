@@ -10,10 +10,10 @@
 
 ### CLI Tools
 
-Specialized bash tools handle different aspects of the development lifecycle. All tools require `curl` and `jq`, and source credentials directly from `.env` — no Python dependencies or virtual environments needed.
+Specialized bash tools handle different aspects of the development lifecycle. All tools require `curl` and `jq`, and source credentials directly from `.env` — no Python dependencies or virtual environments needed. Run `boomi-env-check.sh` to see which required tools are installed.
 
 **Environment & Setup**:
-- **boomi-env-check.sh**: Check which `.env` variables are set without revealing values
+- **boomi-env-check.sh**: Check which `.env` variables are set without revealing values, and which required CLI tools are installed
 - **boomi-folder-create.sh**: Create new folders for project organization. Falls back to account root if `BOOMI_TARGET_FOLDER` is invalid or missing — do not attempt to manually search or resolve parent folders if absent. If the fallback WARN fires, tell the user their configured target folder was not used and confirm the correct folder ID.
 - **boomi-shared-server-info.sh**: Fetch atom `apiType`, default-port `url`, default-port `auth` (when reportable), and atom-wide `minAuth` floor from `SharedServerInformation`. Run before authoring any WSS listener or API Service Component to route by API tier (`basic`/`intermediate` → bare WSS; `advanced` → API Service Component). Takes an atom ID as arg; defaults to `$BOOMI_TEST_ATOM_ID`. Exits non-zero on lookup failure. Output is supplementary — see `references/platform_entities/shared_web_server.md` for what the API can and can't tell you about a multi-port atom.
 
@@ -23,21 +23,24 @@ Specialized bash tools handle different aspects of the development lifecycle. Al
 - **boomi-component-pull.sh**: Download components from platform to local
 - **boomi-component-diff.sh**: Compare two versions of a component (structured JSON diff)
 - **boomi-version-history.sh**: List component version history
-- **boomi-component-search.sh**: Query components by folder, name, type, or reference relationship. Writes JSON to `active-development/inventories/component_search_<timestamp>.json`. Folder scoping is flat unless `--recursive`; `--folder` accepts an id, exact name, `%` pattern, or path. `--related-to` cannot combine with other filters. Implicit filters: `currentVersion=true`, `deleted=false`.
+- **boomi-component-search.sh**: Query components by folder, name, type, or reference relationship. Writes JSON to `active-development/inventories/component_search_<timestamp>.json`: query context under `metadata`, results under a top-level `records` array. Folder scoping is flat unless `--recursive`; `--folder` accepts an id, exact name, `%` pattern, or path. `--related-to` cannot combine with other filters. Other queries implicitly filter `currentVersion=true`, `deleted=false` — which scopes results to the account default branch.
 - **boomi-folder-list.sh**: List a folder's child folders (or its whole subtree with `--recursive`) as `id<TAB>fullPath`, also written to `active-development/inventories/folder_list_<timestamp>.json`.
+- **boomi-folder-rename.sh**: Rename a folder (`--folder <id|name|path> --new-name <name>`). The folder keeps its id, parent, and contents; descendant `fullPath`s follow the new name. Components inside are not re-versioned, and a pull reports the new `folderName`/`folderFullPath` immediately. Refuses a name already used by a sibling, which the platform would otherwise accept.
 
 **Deployment & Testing**:
 - **boomi-deploy.sh**: Deploy processes to runtime environments
 - **boomi-undeploy.sh**: Remove deployments by ID or by component file (`--by-component`)
+- **boomi-schedule.sh**: Get, set, and enable/disable run schedules for a deployed process
 - **boomi-test-execute.sh**: Trigger process execution via platform API and return execution ID
 - **boomi-wss-test.sh**: Test WSS listener endpoints directly via the shared web server
-- **boomi-execution-query.sh**: Query execution records and download logs for any process type (including WSS listeners, manually executed processes, scheduled processes)
+- **boomi-cert-expiry.sh**: List X.509 certificates deployed to runtimes that expire within N days (`--days N`, default 30, includes already-expired). Read-only; returns certificate component ID, name, runtime, environment, location and expiry date. PGP certificates and certificates not deployed to a runtime are not returned.
+- **boomi-execution-query.sh**: Query execution records and download logs for any process type (including WSS listeners, manually executed processes, scheduled processes). `--logs` also requires `unzip`, since logs arrive as a zip archive; it exits non-zero with a diagnostic when `unzip` is absent or the log cannot be extracted, rather than reporting an empty log.
 
 **Branch & Merge** (only for accounts with Branch & Merge enabled):
 - **boomi-branch.sh**: Branch lifecycle and merge request operations (subcommand-based)
 
 **Profile Analysis**:
-- **boomi-profile-inspect.py**: Extract field metadata from large profiles (XML, EDI, Flat File) — Python stdlib only, no pip deps
+- **boomi-profile-inspect.py**: Extract field metadata from large profiles — Python stdlib only, no pip deps
 
 **Tool Selection Guide & Decision Tree**:
 
@@ -88,9 +91,23 @@ bash <skill-path>/scripts/boomi-execution-query.sh [--process-id <guid>] [--stat
 
 # Download logs for a specific execution
 bash <skill-path>/scripts/boomi-execution-query.sh --execution-id <execution-id> --logs
+
+# Schedule a deployed process (replaces all its schedules and its retry schedule; other specs in --help)
+bash <skill-path>/scripts/boomi-schedule.sh set --process-id <guid> --every-minutes 1
+
+# Edit existing schedules: get → change the JSON → set it back
+bash <skill-path>/scripts/boomi-schedule.sh get --process-id <guid> > active-development/schedule.json
+bash <skill-path>/scripts/boomi-schedule.sh set --process-id <guid> --file active-development/schedule.json
 ```
 
-**Component Search** (discovery primitive — results land in `active-development/inventories/<timestamp>.json` for later reference):
+**Raw schedule JSON** (`set --file <path>`) — for anything the simple specs can't express: `{"Schedule":[...]}` with an optional `"Retry": {"maxRetry": 1-5, "Schedule":[...]}`. The script injects the ids.
+
+Each entry takes `years`, `months`, `daysOfMonth`, `daysOfWeek` (1 = Sunday … 7 = Saturday), `hours`, and `minutes` as cron-style strings: `*`, `a-b` ranges, `,` lists, and `/n` steps on a range (`0-59/15` = :00, :15, :30, :45). Example — every 15 minutes, 08:00-18:59, Monday-Friday:
+```json
+{"Schedule":[{"years":"*","months":"*","daysOfMonth":"*","daysOfWeek":"2-6","hours":"8-18","minutes":"0-59/15"}]}
+```
+
+**Component Search** (discovery primitive — results land in `active-development/inventories/component_search_<timestamp>.json` for later reference):
 ```bash
 # Components directly in a folder (flat by default). --folder takes an id, exact
 # name, % pattern, or path; multiple matches are unioned.
@@ -118,8 +135,10 @@ bash <skill-path>/scripts/boomi-component-search.sh --type connector-settings,co
 # What references this component (and what does it reference)? Each record has a `relation` field
 # ("references" or "referenced-by") to distinguish direction.
 # IMPORTANT: --related-to cannot be combined with other filters.
-bash <skill-path>/scripts/boomi-component-search.sh --related-to <componentId>
+bash <skill-path>/scripts/boomi-component-search.sh --related-to <componentId> [--branch <name|id>]
 ```
+
+`--related-to` returns direct references only; re-invoke on each `componentId` to go deeper. `referenced-by` lists only the current, non-deleted version of each referrer, so a component whose latest version dropped the reference does not appear.
 
 **Folder Discovery** (structure under a parent folder):
 ```bash
@@ -141,8 +160,6 @@ so when same-named folders are in scope, attribute records via `metadata.filters
 
 **`--type` takes the API-level component type, not the Boomi UI label.** A Boomi "connection" is `connector-settings` (with a `subType` naming the connector); an "operation" is `connector-action`. Other common types: `process`, `transform.map`, `profile.xml`, `profile.json`, `profile.db`, `profile.edi`, `profile.flatfile`, `script.processing`, `webservice`, `flowservice`, `queue`.
 
-Dependency walking: to list all dependencies of a process, call `--related-to <processId>` to find immediate references, then pull any you want to inspect via `boomi-component-pull.sh` and read their `<bns:object>` / `<componentReferences>` for deeper recursion.
-
 **Branch Workflows** (only when user has explicitly opted into Branch & Merge):
 ```bash
 # Branch lifecycle
@@ -160,19 +177,22 @@ bash <skill-path>/scripts/boomi-branch.sh merge --source feature-x --dest <targe
 bash <skill-path>/scripts/boomi-branch.sh merge-status --id <mergeRequestId>   # poll until stage=REVIEWING
 bash <skill-path>/scripts/boomi-branch.sh merge-execute --id <mergeRequestId>  # execute the merge
 
-# Deploy warns automatically if component is from a non-main branch
+# Deploy from a branch directly — no merge to main needed
 bash <skill-path>/scripts/boomi-deploy.sh active-development/process/my-process.xml
 ```
 
-**Branch resolution priority for component tools:** `--branch` flag > `branchId` already in XML > `BOOMI_DEFAULT_BRANCH_ID` env var > main.
+**Branch resolution priority for component tools:** `--branch` flag > `branchId` already in XML > `BOOMI_DEFAULT_BRANCH_ID` env var > the *account default branch* (main unless the account sets another). Pass `--branch main` to target main from an account whose default is elsewhere.
 
-**Safety:** Push aborts if sync state records a branch but the XML has no `branchId` (prevents accidental writes to main). Deploy warns when deploying from a non-main branch. All operations echo the target branch.
+**Safety:** Push aborts if sync state records a branch but the XML has no `branchId` — pass `--branch`, or `--account-default` to push unqualified on purpose. Deploy replaces any existing deployment of the process in the target environment, on every branch including main. On `ComponentId is invalid`, pull and push automatically query `ComponentMetadata` and print a `DIAGNOSIS:` line naming the branches that hold the component, because the platform's response is identical to a nonexistent ID.
+
+**Reading the account default branch:** `boomi-branch.sh default` — read-only.
 
 See `references/guides/branch_merge_guide.md` for full Branch & Merge API reference.
 
 **Version Management Workflows**:
 ```bash
-# List all versions of a component
+# List all versions of a component (rows from every branch)
+# Also writes the full result set to active-development/inventories/version_history_<ts>.json
 bash <skill-path>/scripts/boomi-version-history.sh --component-id <guid>
 
 # Pull a specific historical version (saves as MyProcess_v2.xml)
@@ -184,7 +204,7 @@ bash <skill-path>/scripts/boomi-component-diff.sh --component-id <guid> --source
 
 See `references/guides/version_management_guide.md` for full version management reference.
 
-**Push short-circuit:** `boomi-component-push.sh` compares the local file's hash against the hash recorded in local sync state, not against the platform. If the component changed in the GUI but the local file did not, the push reports `matches the last push — nothing sent to the platform` and sends nothing, so GUI-side drift is invisible to it. Use `--force` to overwrite platform state from the local file.
+**Push short-circuit:** `boomi-component-push.sh` compares the local file's hash against the hash recorded in local sync state, not against the platform. If the component changed in the GUI but the local file did not, the push reports `matches the last push — nothing sent to the platform` and sends nothing, so GUI-side drift is invisible to it. Use `--force` to overwrite platform state from the local file. The target branch is part of the comparison, so a push that retargets the branch (`--branch`, `--account-default`) still goes out on byte-identical content.
 
 **Diff blind spot:** `boomi-component-diff.sh` does not report dragpoint `x`/`y` changes — the platform's diff omits cosmetic coordinates. A GUI save that regenerates dragpoint coordinates shows up as a diff of only the label attributes it also changed. To detect that kind of drift, pull both versions and compare the XML directly.
 
@@ -196,7 +216,7 @@ python3 <skill-path>/scripts/boomi-profile-inspect.py active-development/<profil
 
 **When to use**: Run this tool immediately when attempting to Read a profile file and encountering a "file too large" error. The tool extracts element IDs with full hierarchical paths, enabling disambiguation of duplicate field names common in WSDL/SOAP-derived profiles (e.g., 60+ "First_Name" fields in different contexts).
 
-**Supported profile types**: XML, EDI, and Flat File profiles. EDI output includes `purpose` field with semantic context.
+**Supported profile types**: XML, EDI, Flat File, and JSON profiles. EDI output includes `purpose` field with semantic context.
 
 **Workflow after running**:
 1. Tool writes pretty-printed JSON to `distilled_<ProfileName>.json` in the same folder as the source profile XML
@@ -295,7 +315,7 @@ When **creating** a component, use the component-type identifier in the XML's `t
 
 ### Configuration System
 **Streamlined Configuration**:
-- All configuration is sourced directly from the `.env` file — no YAML config layer. Tools `source .env` natively in bash.
+- All configuration is sourced directly from the `.env` file — no YAML config layer. Tools read it in-shell at startup.
 
 ### Activity Logging
 
@@ -316,7 +336,7 @@ Opt-in JSONL log of script-level operations (component pulls, pushes, deployment
 - Do not attempt to encrypt or re-encrypt values programmatically — this will produce broken credentials
 - Do not copy an encrypted value from one component into a different component — a transplanted ciphertext can push cleanly but fail to decrypt when the process executes (surfacing as an auth failure with no other symptom). To credential a new component, have the user set the value in the GUI on that component, then pull it
 
-**REST Client connections — password fields are write-only**: a pulled `type="password"` value is a platform token, not the password, and writing it back silently breaks the credential — never re-push a pulled REST Client connection. `boomi-component-create.sh` and `boomi-component-push.sh` refuse a pushed token (`--allow-password-token` overrides). Read `references/components/rest_connection_component.md` § Password Encryption before writing one.
+**Password fields are write-only**: a pulled `type="password"` value is a platform token, not the password, and writing it back silently breaks the credential — never re-push a pulled connection that has one. `boomi-component-create.sh` and `boomi-component-push.sh` refuse a pushed token for **REST Client components only** (`--allow-password-token` overrides); a custom SDK connector connection carrying the same token pushes unchallenged, so the rule is yours to enforce there. Both scripts also refuse `type="certificate"` and `type="certificate.pgp"` components outright (no override): certificates are created in the GUI, and a pulled one holds placeholder key data. See `references/components/certificate_component.md`. Read `references/guides/boomi_error_reference.md` Issue #39 before writing either.
 
 **Process property passwords**: Prefer leaving `defaultValue` empty for `type="password"` fields and supplying real values via Environment Extensions. If a pulled component has a non-empty password `defaultValue`, let the user know — they may want to migrate to Environment Extensions.
 

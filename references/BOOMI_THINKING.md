@@ -16,7 +16,7 @@ This guide covers Boomi's core mental models and development philosophy.
 - Development Workflow Principles
 - Critical Deployment Pattern
 - Profile Type Selection: Flat File vs EDI Profile
-- EDI Profile Design Mental Models (X12 and EDIFACT)
+- EDI Profile Design Mental Models
 - Platform Services Awareness
 
 ## Core Mental Models
@@ -44,6 +44,8 @@ This guide covers Boomi's core mental models and development philosophy.
 Components reference other components. Think in dependency chains:
 - Process components include steps that reference connection components, connector operation components, map components, profile components, etc. 
 - Connector operation components and map components reference profile components (often an operation and a map and a process will all reference the same profile at different points)
+
+When the user asks what a component depends on or where it is used, run `<skill-path>/scripts/boomi-component-search.sh --related-to <id>`.
 
 You CAN create a process with placeholder steps before the referenced components exist (wireframe approach), but you CANNOT reference profile fields in Set Properties/Maps until the profile component exists.
 
@@ -265,11 +267,13 @@ Error handling with dual paths: Try for normal processing, Catch for errors. Pla
 **Catch path pattern:** Always include Notify step to log error details (`meta.base.catcherrorsmessage`) and further handling or termination for the document as necessary.
 
 ### Dragpoints and Output Path Wiring
-The `<dragpoints>` element is **required** on every shape — omitting it causes a schema validation failure. An empty `<dragpoints/>` means no outgoing connections and is valid for terminal shapes.
+The `<dragpoints>` element is **required** on every shape — omitting it causes a schema validation failure. An empty `<dragpoints/>` declares no outgoing connections. That is only correct on the four shapes that never pass documents to a downstream shape: Stop, Exception, Return Documents, Add to Cache.
 
-`<dragpoint>` children represent wired connections via `toShape="shapeN"`. For unwired output paths (e.g., a TP Send Errors path not yet connected), use `toShape="unset"` — this is the conventional representation and is preserved exactly by the platform. The GUI renders available output paths based on shapetype and configuration, independent of what `<dragpoint>` children exist in the XML.
+**Every other shape must have every outcome wired** — on a multi-path shape (Decision, Try/Catch, TP Start, TP Send, Route, Process Route, Business Rules, Find Changes, Branch), each path its type carries, not just one.
 
-Multi-path shapes (TP Send, Decision, Try/Catch, Branch) support partial wiring at the API level — some paths wired, others with `toShape="unset"`. However, always wire all paths to a downstream step (even if just a Stop step) as a best practice.
+The minimum target is a Stop with `continue="true"`, one per outcome. A dangling path, depending on the shape, fails at execution or silently drops documents despite a clean push and deploy (see error reference Issue #43).
+
+`<dragpoint>` children represent wired connections via `toShape="shapeN"`. A path left unwired in the GUI is written `toShape="unset"` — a convention for human readers, not a platform concept. `toShape` is never validated or normalized, so `unset` and a typo'd target are stored verbatim across an API round trip. On a Decision, Try/Catch or Branch, those two and an omitted `<dragpoint>` are equivalent: all three deploy clean and then **silently discard** any document routed down the path — COMPLETE execution status, no error. A single-output shape with no dragpoint fails at execution instead (see error reference Issue #43 for both cases and the per-shape logging difference).
 
 **Dragpoint `x`/`y` are cosmetic.** They survive an API round trip exactly as authored, but they do not control the path a connector line takes, and the GUI regenerates return-path dragpoint coordinates from the target step's position the first time the process is opened and saved there — no human edit required. Do not rely on any dragpoint coordinate as a layout mechanism. Connector lines are routed orthogonally — horizontal and vertical segments only, never diagonal — and each outcome's label is drawn at the **target** end of its line, immediately before the target step. A step's own `x`/`y` is the only geometry worth authoring carefully.
 
@@ -281,6 +285,8 @@ Applies to any step exposing multiple outcomes, including Process Call return pa
 The only remedy is giving each outcome its own target step:
 - **Interpose one inert Notify per outcome** before the shared step (preferred). The shared step is retained, so the process's return contract is unchanged, and documents pass through unaltered, at a small fixed log cost (see `steps/notify_step.md`). Two lines converging on the shared step from *different* steps render cleanly — the defect is specific to two lines leaving *one* step for one target.
 - **Or give each outcome its own terminal step**, when the outcomes should be independently addressable. See `steps/return_documents_step.md` for the return-contract consequence.
+
+**MCP server processes and convergence:** MCP server processes must end with a single Return Documents step. When multiple operation branches converge on that shared terminal through a multi-outcome step (Route, Branch, Business Rules), the inert-Notify remedy is the only option — splitting to multiple Return Documents steps is not valid. A chain of Decisions avoids it when each Decision's outcomes lead to different targets, because lines from different steps converge cleanly.
 
 A converged step is entered **once per inbound outcome**, not once with the merged set — two outcomes arriving means two separate executions of that step, each with its own documents. Relevant when the shared step is order- or batch-sensitive (e.g. a `combined="true"` Message step).
 
@@ -345,6 +351,9 @@ Key patterns that fail silently without errors:
 - **Map fan-in to a repeating element**: two mappings from non-repeating source fields to the same repeating target key collapse into one instance, last-write-wins — the earlier value is discarded and execution reports COMPLETE. Use `toTagListKey` to route each mapping to its own instance
 - **Target hierarchy that doesn't mirror the source**: a nested source array mapped to sibling repeating target elements flattens — every value survives, so nothing looks wrong, but the parent-child grouping is gone. Nest the target profile to match the source
 - **Split output shape**: Split Documents keeps the parent wrapper (JSON and XML) — a Set Properties or Route key written for a bare element reads empty, no error
+- **Split `splitOption`**: Always write it — omitted, a flat file split falls back to split-by-profile and fails only at execution, and an ordinary GUI mode switch reaches the same state. `split_line` can also carry an orphaned `profileId`, so never infer the sub-mode from profile attributes. See error reference Issue #46
+- **Split `batchCount` silently ignored**: For XML and JSON, honored only when no peer elements sit along the path to the split element — otherwise discarded with no error. See `steps/data_process_step.md`
+- **Split header loss**: Only `headersOption="retain"` is safe when a downstream step parses split output against a `useColumnHeaders="true"` profile; the other values silently drop data rows, or raise an error naming the *map*, never the split. See `steps/data_process_step.md`
 - **Process Route reference prefix**: A `processRouteId` missing the `resource::rout:` prefix is accepted on push and deploy, failing only at execution
 - **XML schema mistakes**: Common validation errors
 
@@ -429,9 +438,15 @@ Flat file profiles cannot express that record B belongs to record A - they produ
 - Complex proprietary formats (TMW, mainframe formats)
 - Any format requiring hierarchical record relationships
 
-## EDI Profile Design Mental Models (X12 and EDIFACT)
+## EDI Profile Design Mental Models
 
-This section applies for EDI profile work. For segment-level structure and code lists, consult the trading partner's implementation guide / companion document and a sample transaction. For transaction-set routing facts (GS-01 codes, HIPAA GS-08 Implementation Convention references) see `components/edi_profile_component.md` § Transaction Set ID Reference. For the XML mechanics of qualifier-driven routing (tagLists, composite sub-element references, segment-level filters), see `components/edi_profile_component.md`.
+### Segments Live Inside Containers — Every Standard
+
+An `EdiSegment` must never be a direct child of `<DataElements>`. Wrap segments in a root `EdiLoop isContainer="true"` in every EDI profile, whatever the standard — a bare-root profile pushes, deploys and runs correctly, but is permanently uneditable. See `components/edi_profile_component.md` § Every Segment Must Live Inside a Root Container.
+
+### Standard-Specific Guidance (X12 and EDIFACT)
+
+The rest of this section applies for EDI profile work. For segment-level structure and code lists, consult the trading partner's implementation guide / companion document and a sample transaction. For transaction-set routing facts (GS-01 codes, HIPAA GS-08 Implementation Convention references) see `components/edi_profile_component.md` § Transaction Set ID Reference. For the XML mechanics of qualifier-driven routing (tagLists, composite sub-element references, segment-level filters), see `components/edi_profile_component.md`.
 
 ### Correlation Keys: Extract Early
 
@@ -446,6 +461,6 @@ Both standards share the same pattern: a segment or loop repeats and a qualifier
 EDIFACT qualifiers often live in composite sub-elements (e.g., `RFF01.1`, `DTM01.1`) rather than standalone elements, and EDIFACT segments use composites pervasively elsewhere too. For that reason EDIFACT work almost always pulls `components/edi_profile_component.md` alongside the partner's companion guide.
 
 ## Platform Services Awareness
-Boomi offers platform services beyond Integration processes (Event Streams, DataHub, Flow, API Management, B2B/EDI, AI agents, MCP Server). These require GUI configuration but integrate with Integration processes.
+Boomi offers platform services beyond Integration processes (Event Streams, Data Hub, Flow, API Management, B2B/EDI, AI agents, MCP Server). These require GUI configuration but integrate with Integration processes.
 
-**When designing solutions**: Consider whether Event Streams (pub/sub), DataHub (master data), Flow (UI/workflows), API Gateway (advanced API management), or MCP Server (exposing processes as AI-callable tools) fit the use case better than pure Integration processes.
+**When designing solutions**: Consider whether Event Streams (pub/sub), Data Hub (master data), Flow (UI/workflows), API Gateway (advanced API management), or MCP Server (exposing processes as AI-callable tools) fit the use case better than pure Integration processes.

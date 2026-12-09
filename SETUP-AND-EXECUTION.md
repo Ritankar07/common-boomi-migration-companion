@@ -18,7 +18,7 @@ can. The rest of this page is the same setup done by hand, plus troubleshooting.
 | **Python 3.10 – 3.14** on PATH (tested on 3.14) | Every script | `python --version` (or `py -3.14 --version`) |
 | A **Boomi AtomSphere** account with API access | Push, deploy, logs (username + API token, not a password) | — |
 | **git** (optional) | `/repo-connect` | `git --version` |
-| **GitHub CLI** `gh` 2.90+ (optional) | `/repo-connect` fallback; `gh skill install` for the Boomi skill | `gh --version` |
+| **GitHub CLI** `gh` (optional) | `/repo-connect` fallback | `gh --version` |
 | **poppler `pdftotext`** (optional) | Best text extraction from PDF TDDs (`pypdf` is the fallback) | `pdftotext -v` |
 
 On Windows, install Python from python.org and tick **"Add python.exe to PATH"**. PowerShell is
@@ -176,14 +176,14 @@ access on the account. A connection or proxy error means the network can't reach
 ## 6. Reload and check the slash commands
 
 `Ctrl+Shift+P` → **Developer: Reload Window**. In Copilot Chat (**Agent** mode), type `/`.
-You should see all 18 workspace commands:
+You should see all 20 workspace commands:
 
 | Stage | Commands |
 |---|---|
 | Set up | `/setup-environment` |
-| Connect & analyze | `/source-connect`, `/repo-connect`, `/analyze`, `/feasibility-detail`, `/select-flows` |
+| Connect & analyze | `/source-connect`, `/repo-connect`, `/analyze`, `/as-is-doc`, `/feasibility-study`, `/select-flows` |
 | Plan & build | `/migration-plan`, `/migrate`, `/mapping`, `/push`, `/pull-component`, `/marketplace` |
-| Run & support | `/deploy`, `/unittest`, `/document`, `/debug` |
+| Run & support | `/deploy`, `/boomi-apim`, `/unittest`, `/document`, `/debug` |
 | Housekeeping | `/sync-references`, `/tidy` |
 
 Type text after a command to pass arguments, e.g. `/deploy OrderMgmt_CreateOrder --env stg`.
@@ -191,12 +191,12 @@ The hint shown in the chat box gives each command's arguments.
 
 **What makes them appear:**
 - Every prompt file has `name`, `description`, `agent: agent` and `argument-hint` front matter.
-- The skill's `name` matches its folder (`setup-environment`).
+- Each skill's `name` matches its folder (`setup-environment`, `as-is-doc`, `boomi-apim`).
 - `.vscode/settings.json` turns on prompt files (`chat.promptFiles`,
   `chat.promptFilesLocations`), Agent Skills (`chat.useAgentSkills`) and the custom instructions
   (`github.copilot.chat.codeGeneration.useInstructionFiles`). Newer VS Code versions have these
   on by default and may grey out the older setting names; that's harmless.
-- `/skills` (a built-in command) opens the skills list, where `setup-environment` should appear.
+- `/skills` (a built-in command) opens the skills list, where the three skills should appear.
 
 **Visual Studio 2022 17.10+ / 2026** also picks up `.github/prompts/` and
 `.github/copilot-instructions.md`. The workspace is built and tested for VS Code.
@@ -210,26 +210,41 @@ manual approval. Your organisation may manage this setting.
 
 ```json
 "chat.tools.terminal.autoApprove": {
-  "/^(\\.venv[\\\\/](bin|Scripts)[\\\\/])?python(3)? scripts[\\\\/](setup_environment|iib_ir_adapter|webmethods_parser|celigo_parser|tibco_parser|microservice_parser|tdd_parser|coverage_verifier|build_readiness|output_layout)\\.py\\b/": true
+  "/^(\\.venv[\\\\/](bin|Scripts)[\\\\/])?python(3)? scripts[\\\\/](setup_environment|iib_ir_adapter|webmethods_parser|celigo_parser|tibco_parser|microservice_parser|tdd_parser|coverage_verifier|build_readiness|output_layout|asis_doc|feasibility_report)\\.py\\b/": true
 }
 ```
 
-## 7. Install the official Boomi Agent Skill (optional, recommended)
+## 7. Boomi reference material (already included)
 
-```bash
-gh skill install OfficialBoomi/boomi-integration
-gh skill install OfficialBoomi/boomi-marketplace
+`references/` already holds the official Boomi Companion reference material, synced from
+[`OfficialBoomi/bc-integration`](https://github.com/OfficialBoomi/bc-integration) (the
+`boomi-integration` skill) and [`OfficialBoomi/bc-apim`](https://github.com/OfficialBoomi/bc-apim)
+(API management, in `references/apim/`). Nothing needs installing. To refresh it, run
+`/sync-references`, or in the terminal:
+
+```bat
+python scripts\sync_references.py --download
+python scripts\sync_references.py --bc-integration bc-integration-main.zip --bc-apim bc-apim-main.zip
 ```
 
-These install into `.github/skills/` next to `setup-environment`, and need `gh` 2.90 or later.
-Without `gh skill`, copy the skill folder from
-[`OfficialBoomi/boomi-integration`](https://github.com/OfficialBoomi/boomi-integration) into
-`.github/skills/boomi-integration/`. The folder name must match the `name` in its `SKILL.md`,
-or VS Code silently skips it.
+The second form uses `.zip` files downloaded from GitHub (**Code → Download ZIP**), for networks
+that block downloads from scripts.
 
-The skill adds Boomi platform knowledge. Boomi Companion's own Claude Code commands are not part
-of it and aren't needed. `references/` already holds a synced copy of its reference material;
-refresh it with `/sync-references`.
+The upstream repositories are Claude Code plugins whose commands are bash scripts. This
+workspace has Python equivalents for all of them, so **don't** copy the upstream skill folders
+into `.github/skills/` on a Windows machine without bash: Copilot would try to run their `.sh`
+commands.
+
+### API management (optional, for `/boomi-apim`)
+
+| Product | What `.env` needs |
+|---|---|
+| Boomi API Gateway | Nothing extra: it uses `BOOMI_USERNAME`, `BOOMI_API_TOKEN`, `BOOMI_ACCOUNT_ID` |
+| API Control Plane | Nothing extra by default. `ACP_BASE_URL` only for a tenant outside the `na` region; `ACP_TOKEN` (a personal access token) only to use a narrower scope |
+| Cloud API Management (Mashery) | `CAM_API_KEY`, `CAM_API_SECRET` (a "Mashery API: V2 + V3" key), `CAM_USERNAME`, `CAM_PASSWORD` (an area user), `CAM_AREA_UUID` (Control Center → ? → Area Information) |
+
+Check with `python scripts\apim.py check`. It shows which products the credentials reach,
+naming missing variables but never their values.
 
 ## 8. Add a source and run a first pass
 
@@ -272,6 +287,7 @@ interface folders. The end-to-end walkthrough is in [`GUIDE.md`](GUIDE.md).
 | `/` shows no workspace commands in Copilot Chat | Wrong folder opened (open the workspace root, not its parent); workspace not trusted (Restricted Mode); window not reloaded; VS Code or Copilot Chat out of date; or an organisation policy disables prompt files / agent mode. Run `python scripts/setup_environment.py`: it validates every prompt file and skill |
 | Commands appear but Copilot only describes the steps instead of running them | Chat is in **Ask** mode. Switch the mode picker to **Agent** |
 | `/setup-environment` is missing but the other commands appear | Agent Skills are off or unsupported in your VS Code version. Update VS Code, check `chat.useAgentSkills`, or run `python scripts/setup_environment.py --fix` in the terminal (or **Run Task…**) |
+| `ModuleNotFoundError: No module named 'encodings'` (Python stops at start-up) | Python can't find its standard library. Two causes: (1) **a stale `.venv`**, created with a Python that was since upgraded, moved or uninstalled. Run `python scripts\setup_environment.py --fix` with the system Python; it detects this and recreates `.venv` (nothing is lost), then re-select the interpreter. If even that fails, close the terminals, delete the `.venv` folder and run `--fix` again. (2) **`PYTHONHOME` or `PYTHONPATH` set** in Windows' environment variables. Check with `set PYTHON` in Command Prompt; remove them under *System Properties → Environment Variables* (user and system) and restart VS Code. If `python --version` itself fails with this error, it's cause (2) or a broken Python install: repair it from *Settings → Apps* or reinstall from python.org |
 | `python` is not recognised (Windows) | Python isn't on PATH. Reinstall from python.org with "Add python.exe to PATH" ticked, or use the launcher (`py -3.14`), then reopen VS Code |
 | Copilot's commands fail with "powershell is not recognized" / "pwsh not found" | VS Code is still trying to use PowerShell. Check the four Windows terminal settings above are in `.vscode/settings.json` (`python scripts\setup_environment.py --fix` adds them), set **Command Prompt** as the default profile, and reload the window |
 | `UnicodeEncodeError` / garbled arrows in script output | The terminal isn't in UTF-8 mode. Open a new VS Code terminal (the workspace sets `PYTHONUTF8=1`) or run `set PYTHONUTF8=1` first |

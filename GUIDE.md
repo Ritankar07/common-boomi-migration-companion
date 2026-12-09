@@ -97,7 +97,51 @@ What you get:
 Copilot also reads the source itself and adds anything the static parser missed. It says so
 openly and never quietly reclassifies a gap.
 
-To drill into one integration: `/feasibility-detail MAIN_CreateOrder`.
+## 2a. Document the source as-is (optional)
+
+```
+/as-is-doc
+```
+
+This documents the legacy source as it runs today, not the Boomi design. It writes:
+- `as-is-overview.md`: the integrations, a landscape diagram of systems, shared logic,
+  connections and complexity;
+- one `as-is-<MAIN_x>.md` per integration: the trigger, a simple flow diagram, the steps in
+  order, ingress and egress with protocols, downstream application calls, and error handling.
+
+Copilot then asks once whether you want **draw.io** diagrams. These cover the complete data
+flows, orchestration logic, ingress/egress and downstream application calls (one file per
+integration with a page for each), plus a landscape of all integrations. Answer with the views
+or integrations you want, or "no". The files open in VS Code with the recommended Draw.io
+Integration extension and are fully editable.
+
+Everything goes to `.migration-staging/<plan-key>/AsIs/`. `/migrate` Step 0 copies each
+interface's files into its `Documentations/as-is/`.
+
+## 2b. Check feasibility in Boomi (recommended)
+
+```
+/feasibility-study                  (the selection, or all integrations)
+/feasibility-study MAIN_CreateOrder
+```
+
+Every source step and connection is checked against the official Boomi reference material in
+`references/` (synced from `OfficialBoomi/bc-integration`). The report cites the reference file
+behind each "Boomi can do this". It combines that with the analysis: complexity, blockers,
+review items and RED patterns.
+
+Each integration gets one verdict:
+- **FEASIBLE**;
+- **FEASIBLE WITH CONDITIONS** (review items, a connector to confirm, AMBER complexity);
+- **FEASIBLE AFTER REDESIGN** (e.g. checkpoint or XA transactions);
+- **BLOCKED - INFORMATION NEEDED**;
+- **NOT FEASIBLE IN BOOMI AS-IS** (streaming sockets, ML inference, session state, OS calls).
+
+Copilot then reviews what the script couldn't confirm: it reads the cited references and the
+custom code, checks unconfirmed connectors with `/marketplace`, and looks at volumes and
+non-functional needs. It adds an **Expert review** with the final verdict, redesign proposals
+and an indicative effort size (S / M / L / XL). The report is
+`MigrationPlan/feasibility-report.md`.
 
 ## 3. Select the wave
 
@@ -236,6 +280,40 @@ STG comes first. PROD requires a confirmed STG run in the same session.
   before STG and block PROD unless you confirm.
 - **Status:** deployment status is polled, not assumed.
 
+## 7a. Put APIs under API management (API integrations)
+
+```
+/boomi-apim OrderMgmt_CreateOrder
+```
+
+For a deployed API interface, Copilot first checks which API management product your
+credentials reach (`python scripts/apim.py check`). It picks the Boomi API Gateway when
+available, otherwise API Control Plane, otherwise Cloud API Management. Then it shows an
+**APIM plan** with defaults:
+
+| Id | Default |
+|---|---|
+| A01 | Platform: Boomi API Gateway |
+| A02 | API keys plus the gateway's Authentication Source (JWT preferred) |
+| A03 | Plan `<Prefix>-Standard`: 600 calls per minute, 1,000,000 per month, 10 MB messages |
+| A04 | STG first, PROD on request |
+| A05 | No consumers or keys unless you name one |
+| A06 | Edge policies to set in the gateway UI (size limit, threat protection, CORS, IP filtering) |
+| A07 | Generated OpenAPI 3 (`Documentations/openapi.json`) |
+| A08 | Published endpoint recorded after deployment |
+| A09 | API Control Plane product, or Cloud API Management package |
+
+Change rows with `MODIFY APIM: A03 1200 per minute, 500,000 per month` and approve with
+**`APPROVE APIM`**. Copilot shows a dry run, then applies it to STG:
+- the Authentication Source is chosen;
+- the plan is created or reused and attached to the API's deployment;
+- the published endpoint is looked up;
+- with a named consumer, an application and a key are created (the key is shown masked).
+
+Everything is logged to `logs/apim-log.md`. Policies, keyless plans, the Developer Portal and
+creating an Authentication Source are UI-only in Boomi; they're listed as a checklist, not
+scripted. PROD repeats the same steps when you ask.
+
 ## 8. Test and document
 
 ```
@@ -329,6 +407,9 @@ failed fix attempt it stops and reports.
 |---|---|
 | Session (source, project, short name, repo commit) | `.migration-staging/_inventory/session.json` |
 | Inventory, analysis report, selection | `.migration-staging/_inventory/` |
+| As-is documents and draw.io diagrams | `.migration-staging/<plan-key>/AsIs/` (copied to `Documentations/as-is/` at Step 0) |
+| Feasibility report | `.migration-staging/<plan-key>/MigrationPlan/feasibility-report.md` |
+| APIM plan, OpenAPI, APIM log | `migration-output/<folder>/MigrationPlan/apim-plan.json`, `Documentations/apim-plan.md`, `Documentations/openapi.json`, `logs/apim-log.md` |
 | IR, coverage, readiness, gap report, handlers, blueprints | `.migration-staging/<plan-key>/MigrationPlan/` (copied into each interface folder at Step 0) |
 | Generated components | `migration-output/<ProjectShort>_<Interface>/{processes,connections,profiles,maps,properties}/` |
 | Shared components | `migration-output/<ProjectShort>_Shared/` |

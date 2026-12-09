@@ -3,6 +3,8 @@
     "github.copilot",
     "github.copilot-chat",
     "ms-python.python",
-    "ms-python.vscode-pylance"
+    "ms-python.vscode-pylance",
+    "hediet.vscode-drawio",
+    "bierner.markdown-mermaid"
   ]
 }

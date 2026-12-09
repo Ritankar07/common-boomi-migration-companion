@@ -589,7 +589,7 @@ def parse_folder(folder: Path) -> ir_mod.IntegrationIR:
     for n in flows:
         direct = sorted(comp_name(c, True) for c in calls[n])
         integ_out.append({"process": comp_name(n, False), "entry_service": n, "kind": "integration",
-                          "trigger": flows[n].get("trigger_type", ""), "is_listener": flows[n].get("trigger_type") in ("api", "webhook", "listener"),
+                          "trigger": flows[n].get("trigger_type", ""), "trigger_detail": flows[n].get("trigger", ""), "is_listener": flows[n].get("trigger_type") in ("api", "webhook", "listener"),
                           "inlined_services": [], "calls_shared": direct, "source_flow_count": 1})
     shared_out = []
     for c in cflows:

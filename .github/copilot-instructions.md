@@ -202,6 +202,8 @@ Details and per-platform notes: `.github/sources/<source_type>.md`.
   to `/migration-plan` until the architect's message contains the exact phrase `YES MIGRATE`.
 - After `/migration-plan` presents the blueprint, do not proceed to `/migrate` until the
   architect's message contains the exact phrase `APPROVE PLAN`.
+- `/boomi-apim` changes nothing in an API management product until the architect's message
+  contains `APPROVE APIM` (changes before that come as `MODIFY APIM: <id> <change>`).
 - Never combine these gates or infer approval from an unrelated affirmative ("ok", "looks
   good") — require the literal phrase.
 
@@ -236,6 +238,38 @@ Example — a source call `POST https://api.example.com/customer` with
 `Authorization: Bearer <token>` and `Content-Type: application/json` becomes a **Boomi HTTP
 Client** (Method: POST, URL, Headers: Authorization/Content-Type) rather than a REST Client
 connection, by default.
+
+## Analysis Add-ons: As-is Documentation and Feasibility
+
+- **`/as-is-doc`** (optional, after `/analyze`, `scripts/asis_doc.py`) documents the source
+  *as it is*. It writes an overview and one page per integration with a simple Mermaid flow
+  diagram, steps, ingress / egress, downstream calls and error handling. It then asks once
+  whether to generate editable draw.io diagrams (data flow, orchestration, ingress-egress,
+  downstream calls, landscape).
+  - Protocols come from the source only (the IR's declared systems first), never from the
+    proposed Boomi target.
+  - Output goes to `.migration-staging/<key>/AsIs/`; Step 0 copies it into
+    `Documentations/as-is/`.
+- **`/feasibility-study`** (`scripts/feasibility_report.py`) gives each integration a verdict:
+  FEASIBLE, WITH CONDITIONS, AFTER REDESIGN, BLOCKED or NOT FEASIBLE AS-IS.
+  - Every construct and connector is checked against the files in `references/`, and the
+    report cites the file.
+  - The report adds complexity, blockers, conditions and an indicative effort size.
+  - The expert review then reads the cited references and the custom code. It never upgrades
+    a verdict without evidence.
+
+## API Management (`/boomi-apim`)
+
+- **Scope:** runs after an API interface is pushed and deployed. It uses `scripts/apim.py`, a
+  Python port of the official `bc-apim` skills: Boomi API Gateway, API Control Plane and Cloud
+  API Management. The references are in `references/apim/`.
+- **Never run the upstream `.sh` scripts.**
+- **Plan, then apply.** `design` builds an APIM plan with defaults A01-A09 (platform,
+  authentication, rate / quota plan, environments, consumers, edge policies, OpenAPI,
+  published endpoint). After `APPROVE APIM`, `apply` runs the steps (dry run first).
+- **Keys and secrets stay masked** unless the architect explicitly asks.
+- **UI-only items are listed, never scripted:** policies, keyless plans, the Developer Portal,
+  creating an Authentication Source, and detaching a plan.
 
 ## Boomi API Processes
 
@@ -409,7 +443,7 @@ failure back to the architect and stop. Instead:
   "just work."
 - Never change a GREEN/AMBER/RED scoring rubric or a conversion mapping table to make an
   item score better — a scoring disagreement gets raised to the architect via
-  `/feasibility-detail`, not silently patched in the scorer.
+  `/feasibility-study`, not silently patched in the scorer.
 - Never suppress a validation failure (`migration_validator.py`,
   `dependency_resolver.py`'s blocked/failed results) by editing the validation logic itself
   rather than fixing the underlying push/generation problem.
@@ -434,9 +468,14 @@ source folders (read-only; never edited by this workspace).
   source files are never read or echoed, only their keys. Hard-coded secrets found in source
   are reported by file and line, never by value.
 - Generated Boomi component XML must validate against the structures documented in
-  `references/` (a synced copy of the official `boomi-integration` skill's reference
-  material — `steps/` for shapes, `components/` for design-time components) — if a
-  generated component's shape/type isn't recognized there, flag it rather than pushing it.
+  `references/` (synced from `OfficialBoomi/bc-integration`'s `boomi-integration` skill —
+  `steps/` for shapes, `components/` for design-time components; see `references/.last-sync`)
+  — if a generated component's shape/type isn't recognized there, flag it rather than pushing it.
+- Never generate or push a **certificate** component (uploaded by a user in the UI) or an
+  **OAuth 2.0 connection** (created in the UI and found by connection discovery; a pushed copy
+  would overwrite its client secret). `boomi_push.py` refuses both.
+- Boomi API-token authentication sends the user as `BOOMI_TOKEN.<BOOMI_USERNAME>`
+  (`boomi_common.api_token_user`); `.env` holds the plain username.
 
 ## Relationship to Sibling Workspace
 

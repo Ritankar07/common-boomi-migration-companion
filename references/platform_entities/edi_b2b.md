@@ -5,11 +5,12 @@
 - Architecture
 - Supported EDI Standards
 - Trading Partner Components
-- Trading Partner Start/End Shapes
+- Trading Partner Start/Send Shapes
 - Acknowledgment Flows
 - Document Processing Paths
 - Instance Identifiers
 - Validation Architecture
+- Translate, Don't Correct
 - B2B Communication Connectors
 - EDIFACT and X12 Envelope Layers
 - EDIFACT Connector Record API Fields
@@ -36,11 +37,11 @@ B2B/EDI Architecture:
 │   └── See: components/edi_profile_component.md
 ├── Process Integration
 │   ├── Trading Partner Start (receives/validates documents)
-│   │   ├── Documents path (valid documents)
-│   │   ├── Errors path (failed validation)
+│   │   ├── Documents path (accepted documents)
 │   │   ├── Acknowledgments path (generated acks)
+│   │   ├── Errors path (rejected documents)
 │   │   └── Archive path (custom archiving)
-│   └── Trading Partner End (generates envelopes/acknowledgments)
+│   └── Trading Partner Send (generates envelopes/acknowledgments, then transmits)
 └── Communication Connectors (Transport layer)
     ├── AS2 (with MDN receipts)
     ├── MLLP (healthcare)
@@ -95,7 +96,7 @@ Trading Partner components define the configuration for EDI document exchange wi
 | HTTP | Web-based | REST/web service integration |
 | Disk | Local/network file system | Directory-based exchange |
 
-## Trading Partner Start/End Shapes
+## Trading Partner Start/Send Shapes
 
 These process shapes handle EDI document processing within Boomi processes.
 
@@ -105,13 +106,15 @@ Receives and validates inbound EDI documents.
 **Output Paths:**
 | Path | Purpose |
 |------|---------|
-| Documents | Valid documents for processing |
-| Errors | Documents that failed validation |
+| Documents | Accepted documents, including those that validated with errors |
 | Acknowledgments | Generated acknowledgment documents |
+| Errors | Rejected documents — routing varies by failure class and standard |
 | Archive | For custom archiving logic |
 
-### Trading Partner End
-Generates EDI envelopes and acknowledgments for outbound documents.
+### Trading Partner Send
+Generates EDI envelopes and acknowledgments for outbound documents and sends them via the partner's configured communication method. Successfully sent documents end their branch here.
+
+Both shapes require a wired Errors path — see `steps/trading_partner_steps.md`.
 
 ## Acknowledgment Flows
 
@@ -154,15 +157,17 @@ When scaffolding a process around a received transaction, plan routes for the ex
 
 ### Inbound Processing
 1. Document received via communication connector
-2. Trading Partner Start validates against EDI profile
-3. Valid documents route to Documents path
-4. Invalid documents route to Errors path
+2. Trading Partner Start parses and validates against EDI profile
+3. Parsed documents route to Documents or Errors; the split is standard-specific
+4. X12 documents that fail to parse reach no path and error the execution
 5. Acknowledgments generated and route to Acknowledgments path
 6. Optional custom archiving via Archive path
 
+Failure-class routing and per-standard differences: `steps/trading_partner_steps.md`.
+
 ### Outbound Processing
 1. Documents mapped/transformed in process
-2. Trading Partner End generates EDI envelopes
+2. Trading Partner Send generates EDI envelopes
 3. Control numbers auto-generated (ISA, GS, ST for X12)
 4. Documents sent via configured communication method
 
@@ -225,6 +230,35 @@ Optional validation before transmission:
 - Message level (EDIFACT/ODETTE)
 - Transmission level (HL7)
 
+## Translate, Don't Correct
+
+A map, script, or Data Process step may change an EDI document's format and structure. It must not silently change business values: amounts, quantities, prices, parties, item/PO/invoice numbers, dates of record. Each booked entry must trace back to what the partner sent. Record-keeping rules (e.g. US IRS Rev. Proc. 98-25) require that audit trail. The obligation sits with the customer, who should confirm it with their own tax and audit advisors.
+
+**Test:** would the partner's copy and the customer's copy show the same business values? If not, it is a correction.
+
+| Translation (allowed) | Correction (not allowed) |
+|---|---|
+| Date/number formats, implied decimals | Overwriting a price, quantity, tax, or total |
+| Code translation through a documented Cross Reference Table | Replacing an item, PO, or ship-to number with a guessed value |
+| Loop restructuring with no value lost or invented | Defaulting a business field the partner left empty or invalid |
+| Enrichment from customer-owned master data | Dropping lines, charges, or allowances |
+| Envelope and control fields on documents Boomi generates (ISA/GS/ST control numbers, sender/receiver IDs, counts and totals from the lines Boomi built) | Recalculating inbound totals and discarding the partner's figures |
+
+**Reject to the source instead:**
+- Profile validation failures are reported in the auto-generated acknowledgment: X12 997 `AK5*E`, 999 `IK5*E`, or EDIFACT CONTRL with UCS/UCD error segments. Under default routing, those documents still arrive on the Documents path; check for them before booking (see `steps/trading_partner_steps.md` § X12 Inbound Failure Classes for X12; for EDIFACT, route invalid documents to the Errors path).
+- A business-rule failure found after the Trading Partner Start is not reflected in the auto-generated 997: a profile-valid document that fails a downstream Decision still gets `AK5*A`. Detect it with a Business Rules or Decision step, and send an application-level rejection, such as an 824 Application Advice (EDIFACT APERAK) or a reject-status 855, that names the field and the problem.
+- Route each rejection to the customer's EDI or AP team (email, ticket, or dashboard) with the partner, document number, field, and problem, so they can contact the partner.
+- When building or testing, do not work around a failure caused by the document's content, and do not edit a payload by hand and reprocess it as the original. Treat it as a genuine failure and report it to the operator.
+- The partner's corrected resend arrives as a new transaction with its own control numbers. Design for idempotency and newest-wins so it replaces the bad one instead of creating a duplicate.
+
+**An adjustment is acceptable only when** a named business owner has approved it in writing, it is documented in the map spec, both the original and the adjusted values are kept and linked to the source identifiers, and the adjustment is reported so the partner can be told and the difference reconciled. If any is missing, it is a correction: reject the document.
+
+**When asked to fix a value inside Boomi,** explain that the customer's books would no longer match the partner's document, offer the reject path, and leave the decision with the business owner. Do not refuse to discuss it, and do not apply the change quietly.
+
+**Boomi is not the system of record.** Process Reporting keeps logs for 30 days by default. The customer's ERP or archive must hold transaction detail for the retention period. Carry ISA13/GS06/ST02 and the document number through to ERP reference fields. Tracked fields make them searchable in Boomi within the retention window (see `components/trading_partner_component.md` § DocumentTypes and Tracked Fields).
+
+**Before go-live,** review every map and script for business fields that are hard-coded, defaulted, recalculated, or overridden. Justify each under the adjustment conditions or remove it. Map specs, field definitions, and code meanings are part of the customer's audit evidence; keep them in the solution documentation.
+
 ## B2B Communication Connectors
 
 Boomi provides specialized connectors for B2B communication protocols.
@@ -272,8 +306,8 @@ Common correspondences when a process bridges X12 and EDIFACT partners:
 | 820 | REMADV | Remittance advice |
 | 832 | PRICAT | Price / sales catalog |
 | 830 | DELFOR | Delivery forecast / schedule |
-| 997 | APERAK | Functional / application acknowledgment |
-| TA1 | CONTRL | Interchange / syntax acknowledgment |
+| 997 / TA1 | CONTRL | Syntax / interchange acknowledgment |
+| 824 | APERAK | Application advice / error |
 
 ## EDIFACT Connector Record API Fields
 

@@ -125,22 +125,71 @@ def check_python(r: Report) -> None:
         if (v.major, v.minor) > TESTED_PY:
             r.info("Python", f"Python {label} is newer than the tested version "
                              f"({TESTED_PY[0]}.{TESTED_PY[1]}); report any script failure")
+    for var in ("PYTHONHOME", "PYTHONPATH"):
+        if os.environ.get(var):
+            (r.fail if var == "PYTHONHOME" else r.warn)("Python", f"{var} is set in the environment (value not shown). It makes Python load its "
+                             "standard library from the wrong folder (\"No module named 'encodings'\")",
+                   f"Remove {var}: Windows Settings > System > About > Advanced system settings > "
+                   "Environment Variables (user and system), then restart VS Code. For this window only: "
+                   f"set {var}=")
     if WINDOWS and os.environ.get("PYTHONUTF8") != "1":
         r.info("Python", "PYTHONUTF8 is not set in this terminal (the workspace terminals set it)",
                "Open a new VS Code terminal after --fix, or run: set PYTHONUTF8=1")
 
 
+def venv_health(py: Path) -> str:
+    """'' when .venv's Python starts and matches this Python's version, else the reason."""
+    cfg = VENV / "pyvenv.cfg"
+    if cfg.exists():
+        for line in cfg.read_text(encoding="utf-8", errors="replace").splitlines():
+            key, _, val = line.partition("=")
+            if key.strip() == "home" and val.strip() and not Path(val.strip()).exists():
+                return ("it was created with a Python that is no longer installed at its original "
+                        "location (pyvenv.cfg 'home' folder is missing)")
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONHOME", "PYTHONPATH")}
+    try:
+        p = subprocess.run([str(py), "-c", "import encodings, sys; print('%d.%d' % sys.version_info[:2])"],
+                           cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=60, env=env)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"its Python does not start ({e})"
+    if p.returncode != 0:
+        tail = [ln for ln in (p.stdout + p.stderr).splitlines() if ln.strip()][-1:] or ["no output"]
+        return f"its Python does not start: {tail[0][:160]}"
+    mine = "%d.%d" % sys.version_info[:2]
+    if p.stdout.strip() != mine:
+        return f"it uses Python {p.stdout.strip()}, but this script runs on Python {mine}"
+    return ""
+
+
 def check_venv(r: Report, fix: bool) -> None:
     py = venv_python()
+    if py.exists():
+        problem = venv_health(py)
+        if problem and fix:
+            # .venv is derived (rebuilt from requirements.txt), so recreating it loses nothing.
+            code, out = run([sys.executable, "-m", "venv", "--clear", str(VENV)])
+            if code != 0:
+                r.fail("Virtual env", f".venv is broken ({problem}) and could not be recreated", out[-400:]
+                       + "\nClose VS Code terminals using .venv, delete the .venv folder, and run --fix again")
+                return
+            r.actions.append(f"Recreated .venv with Python {sys.version.split()[0]} (it was broken: {problem})")
+            r.actions.append("Re-select the interpreter: Ctrl+Shift+P > 'Python: Select Interpreter' > .venv")
+        elif problem:
+            r.fail("Virtual env", f".venv is broken: {problem}",
+                   "Run: python scripts/setup_environment.py --fix  (recreates .venv; nothing is lost)")
+            return
     if not py.exists() and fix:
-        code, out = run([sys.executable, "-m", "venv", str(VENV)])
+        # A .venv folder without a working interpreter (e.g. its base Python was removed) is rebuilt.
+        code, out = run([sys.executable, "-m", "venv", "--clear", str(VENV)])
         if code == 0:
             r.actions.append("Created the .venv virtual environment")
         else:
             r.fail("Virtual env", "Could not create .venv", out[-400:])
             return
     if not py.exists():
-        r.fail("Virtual env", ".venv does not exist",
+        r.fail("Virtual env", ".venv exists but has no working Python (rebuild it)" if VENV.exists()
+               else ".venv does not exist",
                "Run: python scripts/setup_environment.py --fix")
         return
     r.ok("Virtual env", f".venv found ({py.relative_to(ROOT)})")
@@ -195,15 +244,11 @@ def check_tools(r: Report) -> None:
     gh = shutil.which("gh")
     if gh:
         ver = run(["gh", "--version"])[1].splitlines()[0]
-        skill = run(["gh", "skill", "--help"])[0] == 0
-        r.ok("gh", ver + ("; 'gh skill' available" if skill else ""))
-        if not skill:
-            r.info("gh", "'gh skill' not available (needed only to install the Boomi Agent Skill)",
-                   "Update GitHub CLI to 2.90.0 or later, or install the skill manually")
+        r.ok("gh", ver)
         if run(["gh", "auth", "status"], timeout=30)[0] != 0:
             r.info("gh", "gh is not signed in", "Run: gh auth login")
     else:
-        r.info("gh", "GitHub CLI not found (optional: /repo-connect fallback, Boomi skill install)",
+        r.info("gh", "GitHub CLI not found (optional: /repo-connect fallback)",
                "Install from cli.github.com")
     if shutil.which("pdftotext"):
         r.ok("pdftotext", "poppler pdftotext found (best PDF extraction for TDDs)")

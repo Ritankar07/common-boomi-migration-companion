@@ -1,2 +1,3 @@
-2026-08-18T18:39:44Z
-OfficialBoomi/boomi-integration @ main
+2026-12-09T06:18:22Z
+OfficialBoomi/bc-integration @ main (skills/boomi-integration 1.0.116)
+OfficialBoomi/bc-apim @ main (boomi-api-gateway 0.0.3, boomi-api-control-plane 0.0.3, boomi-cloud-api-management 0.0.3)

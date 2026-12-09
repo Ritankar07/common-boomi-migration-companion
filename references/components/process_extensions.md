@@ -1,12 +1,14 @@
 # Process Extensions (Environment Overrides)
 
-Environment extensions make connection settings, operation settings, and Dynamic Process Properties (DPPs) configurable per-environment without modifying process XML. They are defined in the `<bns:processOverrides>` element at the end of a process component's XML.
+Environment extensions make connection settings, operation settings, Dynamic Process Properties (DPPs), Process Property component values, and cross reference table rows configurable per-environment without modifying process XML. They are defined in the `<bns:processOverrides>` element at the end of a process component's XML.
 
 ## Contents
 - processOverrides XML Structure
 - Connection Overrides
 - Operation Overrides
 - Dynamic Process Property Overrides
+- Process Property Component Overrides
+- Cross Reference Table Overrides
 - Extensions Section (ObjectDefinitions)
 - Managing Extension Values via CLI
 - Authoring Update Payloads
@@ -51,7 +53,7 @@ The platform stores exactly what is pushed and does not auto-complete missing se
 
 ## Connection Overrides
 
-Each connection is listed by component ID. **Every `<field>` must carry the connector-specific `xpath` attribute that binds the override onto the underlying connection attribute.** A field without its `xpath` is *declared but inert*: it shows as overrideable in the GUI and the extensions GET (`boomi-extensions.sh get`) reports it with `useDefault=false` and the set value, but at request time the extension value is silently ignored and the connector uses the connection component's baked-in default. There is no deploy error and no execution error — only the wrong value is used. See references/guides/boomi_error_reference.md Issue #31.
+Each connection is listed by component ID. **HTTP Client fields must carry the connector-specific `xpath` attribute that binds the override onto the underlying connection attribute.** An HTTP Client field without its `xpath` is *declared but inert*: it shows as overrideable in the GUI and the extensions GET (`boomi-extensions.sh get`) reports it with `useDefault=false` and the set value, but at request time the extension value is silently ignored and the connector uses the connection component's baked-in default. There is no deploy error and no execution error — only the wrong value is used. See references/guides/boomi_error_reference.md Issue #31.
 
 ```xml
 <Connections>
@@ -65,20 +67,21 @@ Each connection is listed by component ID. **Every `<field>` must carry the conn
 - `field id` = the field identifier from the connection's configuration
 - `label` = human-readable name shown in the Boomi GUI extensions tab
 - `overrideable="true"` = configurable per-environment; `overrideable="false"` = listed but fixed
-- `xpath` = the binding from the field to the connection XML attribute it overrides. Required on every field; a missing or wrong `xpath` leaves the override inert.
+- `xpath` = the binding from the field to the connection XML attribute it overrides. Required on HTTP Client fields. REST Client and Mail (IMAP) (`mailsdk`) fields apply without it. For other connectors, keep the `xpath` the platform writes.
+- `dataType` is not accepted on `<field>`: the Component API rejects it (HTTP 400 `cvc-complex-type.3.2.2`). A block pulled after a GUI save may carry it; remove it before pushing.
 
 Known `xpath` values — for any other connector, obtain the block as described below rather than inferring the pattern:
 
 | Connector | Field | `xpath` |
 |---|---|---|
 | HTTP Client | `url` | `HttpSettings/@url` |
-| REST Client | any field, incl. `password` | `GenericConnectionConfig/field[@id='<fieldId>']/@value` |
+| REST Client | any field, incl. `password` | `GenericConnectionConfig/field[@id='<fieldId>']/@value` (optional; the platform writes it) |
 
-**Emit the complete canonical `<ConnectionOverride>` block for the connector type — not a hand-picked subset.** The platform generates the block with every field enumerated, each carrying its own `xpath`, and uses `overrideable` to toggle which ones are configurable. The reliable way to obtain it is to configure the override once in the platform GUI and pull the process component back: the pulled `<bns:processOverrides>` holds the full field list with correct xpaths. Reuse that block and set `overrideable="true"` on the fields you want configurable. Hand-authoring a subset is the common source of missing-`xpath` inert overrides.
+**Emit the complete canonical `<ConnectionOverride>` block for the connector type — not a hand-picked subset.** The platform generates the block with every field enumerated, keeping each `xpath` it writes, and uses `overrideable` to toggle which ones are configurable. The reliable way to obtain it is to configure the override once in the platform GUI and pull the process component back: the pulled `<bns:processOverrides>` holds the full field list with correct xpaths. Reuse that block and set `overrideable="true"` on the fields you want configurable. For HTTP Client, hand-authoring a subset is the common source of missing-`xpath` inert overrides.
 
 ## Operation Overrides
 
-Same pattern as connections: reference by operation component ID, and **every listed `<field>` must carry its operation-specific `xpath`** — the same inert-override rule applies (a field without `xpath` is silently ignored at request time). Emit the platform-generated block for the operation type rather than a hand-authored subset; obtain the correct `xpath` values from the pulled component as described under Connection Overrides.
+Same structure as connections: reference by operation component ID, and **every listed `<field>` must carry its operation-specific `xpath`**; a field without `xpath` is silently ignored at request time. Emit the platform-generated block for the operation type rather than a hand-authored subset; obtain the correct `xpath` values from the pulled component as described under Connection Overrides.
 
 ```xml
 <Operations>
@@ -115,6 +118,30 @@ DPPs must always be read using `valueType="process"` + `<processparameter>`. Usi
 
 **Set Properties interaction:** A Set Properties step that explicitly sets a DPP overwrites the extension-injected value for the remainder of that execution. Extension values are initial values at process start; in-process Set Properties steps take precedence.
 
+## Process Property Component Overrides
+
+Each Process Property component is listed by `componentId`, with one `<OverrideableDefinedProcessPropertyValue>` per property made extensible (`key` and `name` from the component's property definitions):
+
+```xml
+<DefinedProcessPropertyOverrides>
+  <OverrideableDefinedProcessPropertyComponent componentId="{processPropertyComponentId}">
+    <OverrideableDefinedProcessPropertyValue key="{propertyKey}" name="{propertyLabel}" overrideable="true"/>
+  </OverrideableDefinedProcessPropertyComponent>
+</DefinedProcessPropertyOverrides>
+```
+
+**Keep these elements unprefixed**, even though push errors name them in the `http://api.platform.boomi.com/` namespace. A `bns:`-prefixed version passes validation and is silently dropped.
+
+## Cross Reference Table Overrides
+
+```xml
+<CrossReferenceOverrides>
+  <CrossReferenceOverride id="{crossRefTableId}" overrideable="true"/>
+</CrossReferenceOverrides>
+```
+
+For table structure and credential warning, see `cross_reference_table_component.md`.
+
 ## Extensions Section (ObjectDefinitions)
 
 The `<Extensions>` section is entirely optional and has no effect on runtime behavior, connection overrides, or the Environment Extensions API. It contains GUI-generated metadata about connector types and profile associations.
@@ -150,7 +177,13 @@ When constructing payloads, prefer `boomi-extensions.sh get` → modify → `set
 
 `{"value": ""}` does not clear an override — the platform stores the empty string literally (a URL becomes `""`, a password becomes `""`) and the next execution uses it. To remove an override:
 - **Connection or operation field** — send `{"useDefault": true}` on the field with no `value` key.
-- **DPP** — send the property entry with no `value` key (e.g. `{"name":"DPP_X"}`). `useDefault` applies to connection/operation fields only.
+- **Process-property-component value** — send `{"key":"…","useDefault":true}` on the property value.
+- **DPP** — send the property entry with no `value` key (e.g. `{"name":"DPP_X"}`).
+- **Cross-reference table** — send `{"overrideValues": false}` on the entry (no `CrossReferenceRows` key needed). Reverts to the table revision in the deployed package.
+
+### Setting a value: never pair it with `"useDefault": true`
+
+A `value` sent with `"useDefault": true` is stored but stays inactive, and the next execution silently uses the default. A never-overridden field GETs as `useDefault: true`, so a GET → edit → `set` round-trip hits this. Drop `useDefault` from any entry you set a value on, and confirm `useDefault: false` in the follow-up GET.
 
 ### Encrypted fields
 
@@ -170,9 +203,25 @@ Feed it from a file or stdin the user controls (`boomi-extensions.sh set -`) so 
 
 ### Process-property-component values
 
-These follow the same field-level partial model as connection fields and DPPs: update individual properties without resubmitting siblings, and revert a single property by sending its entry with no `value` key.
+These follow the same field-level partial model as connection fields and DPPs: update individual properties without resubmitting siblings. Unlike a DPP, an entry with no `value` key does not revert.
 
 ### Cross-reference table overrides
 
-Cross-reference tables are standalone platform components, if editing they'll be in active-development as a local file anyway. When overriding their rows via env extensions, submit the entire table — treat the table as the unit of update.
+Cross-reference tables are standalone platform components, if editing they'll be in active-development as a local file anyway. When overriding their rows via env extensions, submit the entire table — treat the table as the unit of update. Row columns are `ref1`, `ref2`, … by position:
+
+```json
+{"crossReferences":{"crossReference":[{"id":"{crossRefTableId}","name":"Country Codes","overrideValues":true,"CrossReferenceRows":{"row":[{"ref1":"SG","ref2":"VALUE_C"}]}}]}}
+```
+
+Each write replaces the entire cross-reference entry — there is no field-level partial update within an entry. Always include `CrossReferenceRows` when setting `overrideValues: true`.
+
+To clear an override and revert to the table revision in the deployed package:
+
+```json
+{"crossReferences":{"crossReference":[{"id":"{crossRefTableId}","name":"Country Codes","overrideValues":false}]}}
+```
+
+`CrossReferenceRows` is not required when clearing. After clearing, the entry persists in GET with `overrideValues: false` and an empty `CrossReferenceRows`.
+
+**Never send `overrideValues: true` without `CrossReferenceRows`.** The platform activates an empty override table and all lookups silently return no value.
 

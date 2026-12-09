@@ -1,8 +1,17 @@
 # references/
 
-Synced copy of the official Boomi Companion component/shape reference material from
-[`OfficialBoomi/boomi-integration`](https://github.com/OfficialBoomi/boomi-integration)
-(BSD-2-Clause — see [`LICENSE-boomi-integration.txt`](LICENSE-boomi-integration.txt)).
+Synced copy of the official Boomi Companion reference material:
+
+- **Integration** — the `boomi-integration` skill's references from
+  [`OfficialBoomi/bc-integration`](https://github.com/OfficialBoomi/bc-integration)
+  (`skills/boomi-integration/references/`; BSD-2-Clause, see
+  [`LICENSE-bc-integration.txt`](LICENSE-bc-integration.txt)).
+- **API management** — the three APIM skills' references from
+  [`OfficialBoomi/bc-apim`](https://github.com/OfficialBoomi/bc-apim), in [`apim/`](apim/)
+  (BSD-2-Clause, see [`apim/LICENSE-bc-apim.txt`](apim/LICENSE-bc-apim.txt)).
+
+Only the Markdown reference material is copied. The upstream bash scripts (`*.sh`) are not:
+this workspace's own Python scripts do that work on Windows, macOS and Linux.
 `/migrate` validates generated component XML against what's here before pushing it;
 `/sync-references` refreshes it.
 
@@ -27,6 +36,15 @@ Last synced: see [`.last-sync`](.last-sync).
   `pulling_components.md`, `version_management_guide.md`, `parameter_value_types.md`, etc.).
 - **`platform_entities/`** — platform-level entities (`flow.md`, `event_streams.md`,
   `mcp_server.md`, `shared_web_server.md`, `edi_b2b.md`, `boomi_for_sap.md`).
+- **`apim/`** — API management references used by `/boomi-apim` (`scripts/apim.py`):
+  - `api-gateway/` — Boomi API Gateway: plans, applications, API keys, published APIs,
+    authentication sources (`concept_model.md`, `api_convention.md`);
+  - `api-control-plane/` — API Control Plane (ACP, formerly APIIDA): products, plans,
+    subscriptions, approvals, discovery, governance scores;
+  - `cloud-api-management/` — Cloud API Management (CAM, formerly Mashery): services,
+    endpoints, packages, plans, keys (`request_body.md`);
+  - each also keeps the upstream skill guide as `SKILL-upstream.md` (its object model and
+    workflows; the `.sh` commands it names map to `scripts/apim.py` subcommands here).
 - **`BOOMI_THINKING.md`** — the diagnostic framework `/debug` applies when investigating a
   failed execution.
 - **`migration-mapping/`** — NOT part of the synced Boomi Companion material; this is the
@@ -50,5 +68,8 @@ the XML shape.
 ## Keeping it current
 
 Run `/sync-references` periodically, and always before a large `/migrate` batch — Boomi
-Companion's reference docs are updated independently of this workspace. It re-pulls this
-same repository, diffs against what's here, and updates `.last-sync`.
+Companion's reference docs are updated independently of this workspace. It runs
+`scripts/sync_references.py`, which takes downloaded `.zip` files or folders of the two
+repositories (or `--download` from GitHub), mirrors the reference files (new, changed and
+removed), reports the differences, and updates `.last-sync` with the repositories and skill
+versions.
