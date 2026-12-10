@@ -94,6 +94,12 @@ What you get:
   - **REVIEW:** needs your acceptance;
   - each integration is BUILDABLE / REVIEW / BLOCKED.
 
+  A BLOCKER doesn't have to hold the whole pipeline back. In `/migration-plan`,
+  `MODIFY PLAN: <gap id> placeholder` builds that integration with a placeholder process
+  (`PLACEHOLDER_<Subject>_<gap id>`) where the missing logic belongs. It raises an error naming
+  the gap until you replace it; `placeholder passthrough` passes documents through instead.
+  `/deploy` refuses PROD while one remains.
+
 Copilot also reads the source itself and adds anything the static parser missed. It says so
 openly and never quietly reclassifies a gap.
 
@@ -380,7 +386,15 @@ failed fix attempt it stops and reports.
 **TIBCO** (draft mapping)
 - A mapper with no input bindings in the export is a BLOCKER, so re-export with bindings.
 - Checkpoints / XA need an agreed recovery design.
-- Call Process targets outside the project are BLOCKERS.
+- Call Process targets outside the project are BLOCKERS. Add the library project, or use
+  `MODIFY PLAN: <gap id> placeholder` to build the rest now.
+- Export the **whole** project:
+  - BW 5: the Designer project folder in multi-file format (with `vcrepo.dat`,
+    `defaultVars/`, shared resources and `.serviceagent` files);
+  - BW 6: the application module plus its `.application` project and any shared modules
+    (`META-INF/module.bwm`, `Resources/`, `Service Descriptors/`).
+
+  An EAR or module JAR also works: it is unpacked automatically.
 
 **Java / .NET / Python microservices**
 - One `MAIN_` per endpoint, job or listener. A controller's endpoints form one API Service

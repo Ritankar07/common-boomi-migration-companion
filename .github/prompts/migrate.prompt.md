@@ -38,6 +38,16 @@ auditing, built from the approved blueprint, not a mechanical translation.
   skeleton, a dummy process, a stub subprocess or a "NOT IMPLEMENTED"/"TODO" shape for a
   BLOCKED integration or for missing logic. Blocked integrations are reported, with their gap
   ids, in the validation report.
+- **Placeholder processes (architect override only).** A gap the architect overrode with
+  `MODIFY PLAN: <G-id> placeholder` is listed in `readiness.json` → `placeholder_processes`.
+  Build exactly those, and only those, with the script (never by hand):
+  `python scripts/placeholder_process.py build --flow-name <folder>` (it writes
+  `processes/PLACEHOLDER_<Subject>_<G-id>.xml` into the folder that owns it and records it in
+  `placeholders.json`). In the calling `MAIN_` / `Common_` process, put the Process Call at the
+  missing step's position with
+  `python scripts/placeholder_process.py call-shape --name <PLACEHOLDER_...> --shape <n> --x <x> --y <y> --to <next shape>`
+  and list the placeholder in that process's `depends_on`. Quality-gate it with
+  `--role placeholder` and register it with `metadata={"role": "placeholder"}`.
 - **Unknown values only** (connection properties, credentials, endpoints, environment values)
   → `<PLACEHOLDER_*>` via `placeholder_registry.record(...)`.
 - **Handlers:** read the frozen `MigrationPlan/handlers.json` (never `.env` directly). Build
@@ -138,8 +148,11 @@ auditing, built from the approved blueprint, not a mechanical translation.
      `handler_config.render_handler_block()`. Every path ends explicitly, and no path is unwired.
    - Listener/API integrations: a thin `LISTENER_<Name>` calls `MAIN_<Name>` (Passthrough
      Start, Success / Error return paths) per "Listener Process Architecture".
+   - Placeholder processes first (they are leaves): `placeholder_process.py build --flow-name <folder>`
+     for each Step-0 folder (the shared folder holds those of a `Common_` or of several
+     integrations), then the callers.
    - Register each process with its role:
-     `register_generated(..., metadata={"role": "main"|"common"|"listener", "is_listener": <bool>, "integration": "MAIN_<Name>"})`.
+     `register_generated(..., metadata={"role": "main"|"common"|"listener"|"placeholder", "is_listener": <bool>, "integration": "MAIN_<Name>"})`.
      The validator picks its checks from this.
    - Run `process_quality.py` on each process before registering it as ready to push.
    - Outbound REST/HTTP calls use the HTTP Client vs REST Client selection rule from
@@ -205,7 +218,10 @@ auditing, built from the approved blueprint, not a mechanical translation.
       missing/broken/warned items, and suggest `/push` to retry anything not yet resolved.
     - If integrations were not built: list each with what the architect must supply (from the
       gap report), and say that `/migration-plan` with `MODIFY PLAN: <gap id> <information>`
-      builds them.
+      builds them (or `MODIFY PLAN: <gap id> placeholder` to build them now around a
+      placeholder process).
+    - If placeholder processes were built: list each with the gap it stands in for and say that
+      `/deploy` refuses PROD until they are replaced.
     - If `PASSED` cleanly: `/document`, `/unittest`.
 
 ## When this command asks the architect something
@@ -218,7 +234,8 @@ back to `/migration-plan`.
 
 ## Notes
 - RED items are never generated as stubs. If the plan resolved their design they are built
-  completely. Otherwise the integration is BLOCKED and reported.
+  completely. Otherwise the integration is BLOCKED and reported, unless the architect asked for
+  a placeholder process for that gap.
 - `/migrate` pushes automatically as part of this pipeline — that's what makes real
   componentIds available for cross-referencing. `/push` is for the separate, ad-hoc case
   (something failed here, or was hand-edited afterward via `/pull-component`/`/mapping`).

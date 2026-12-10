@@ -42,7 +42,7 @@ PROTOCOLS = [  # (label, regex over the step's text)
     ("SOAP", r"\bsoap|wsdl|web ?service\b"),
     ("HTTP / REST", r"ws(input|reply|request)|http(input|reply|request|receiver)|rest(request|input)|\bhttps?\b|\brest\b|webhook|\bapi\b|requests\.|httpclient|resttemplate|webclient|feign|fetch\("),
     ("Database", r"jdbc|database|\bsql\b|\bdb\b|repository|stored proc|\bjpa\b|entitymanager|sqlalchemy|dbcontext|select |insert |update "),
-    ("Messaging", r"mq(input|output|get|reply)|\bjms\b|\bmq\b|queue|topic|kafka|amqp|rabbit|service ?bus|\bsqs\b|\bsns\b|event ?stream|publish|subscribe"),
+    ("Messaging", r"mq(input|output|get|reply)|\bjms\b|\bmq\b|queue|topic|kafka|amqp|rabbit|service ?bus|\bsqs\b|\bsns\b|event ?stream|publish|subscribe|\bnats\b|\bmqtt\b"),
     ("File / FTP", r"file(input|output|read)|\bs?ftp\b|\bfile\b|disk|\bcsv\b|blob|\bs3\b"),
     ("Mail", r"\bmail\b|smtp|imap|pop3|email"),
     ("Salesforce", r"salesforce|\bsfdc\b"),
@@ -188,7 +188,7 @@ def is_external(step: dict, role: str, internal_services: set[str]) -> bool:
         return False
     if cs.startswith("pub.") or cs.startswith("wm."):
         return False      # webMethods built-ins: not an application call
-    return bool(c.get("io") or c.get("evidence") or c.get("adaptor") or c.get("endpoint")
+    return bool(c.get("io") or c.get("evidence") or c.get("adaptor") or c.get("endpoint") or c.get("system")
                 or re.search(r"request|output|adapter|http|soap|jdbc|jms", _blob(step)))
 
 

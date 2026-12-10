@@ -12,20 +12,29 @@
 
 ## TIBCO Source Artifact Model
 
-**BW 5.x** project (`scripts/tibco_parser.py` handles both):
+**BW 5.x** Designer project (multi-file format, the folder holding `vcrepo.dat`):
 
-| Artifact | Contents |
+| Artifact | What the parser reads |
 |---|---|
-| `*.process` | `pd:ProcessDefinition`: `pd:starter` (event source), `pd:activity`, `pd:group` (loop/critical section/catch), `pd:transition` (always / xpath / otherwise / error) |
-| `*.substvar` | Global variables → Boomi process properties |
-| Shared resources (`*.sharedjdbc`, `*.sharedhttp`, `*.sharedjmscon`, `*.httpConnection`, …) | Connections — endpoints/credentials never migrated |
-| `*.xsd` / `*.wsdl` / `*.dtd` | Schemas → Boomi XML/JSON Profiles |
-| `*.archive`, `*.projlib` | Deployment/library packaging (not parsed — export the project instead) |
+| `*.process` | `pd:ProcessDefinition`: `pd:starter` (event source), `pd:activity`, `pd:group`, `pd:transition` (always / xpath / otherwise / error), `pd:startType` / `pd:endType` (process input / output schema). Activities inside groups are parsed in their own transition order |
+| Groups | The kind comes from `config/pd:groupType`, because every BW 5 group has `pd:type` LoopGroup: `inputLoop` / `repeat` / `while` / `errorLoop` → loop; `criticalSection` and transaction groups → transaction; `simpleGroup` → container only |
+| Catch activities | Each one roots its own error path, shown as `(catch path)` in the outline |
+| `*.serviceagent` | SOAP Service Agent: each operation's implementing process becomes a SOAP listener entry point (WSDL and operation recorded) |
+| `defaultVars/**/defaultVars.substvar` | Global variables, named with their folder prefix (`DB/URL`). Password-typed ones are flagged as credentials. Values are never read |
+| Shared resources (`*.sharedjdbc`, `*.sharedhttp`, `*.sharedjmscon`, `*.sharedjmsapp`, `*.sharedftp`, `*.sharedvariable`, `*.jobsharedvariable`, `*.id`, `*.httpProxy`, `*.rvtransport`, …) | Kind, database vendor (from the driver class) and the `%%global variables%%` they use. Never values |
+| `*.xsd` / `*.wsdl` / `*.dtd` / `*.aeschema` | Schemas → Boomi XML/JSON Profiles |
+| `*.ear` / `*.par` / `*.zip` | Unpacked automatically when the folder has no process files. The full project is better |
 
-**BW 6.x / CE** module: `*.bwp` (BPEL-style: `receive`, `invoke`, `if`, `forEach`, `while`,
-`scope`/`catch`/`catchAll`, plus `tibex:activityExtension` activities identified by
-`activityTypeID` such as `bw.jdbc.JDBCQuery`), `*.substvar`, `*.xsd`/`*.wsdl`, module
-descriptors.
+**BW 6.x / CE** application module (plus its `.application` project and shared modules):
+
+| Artifact | What the parser reads |
+|---|---|
+| `*.bwp` | BPEL process. The parts:<br>• `scope` / `flow` with **links**: transition order and conditions from `tibex:linkType` (SUCCESS, SUCCESSWITHCONDITION + `transitionCondition`, SUCCESSWITHNOCONDITION = otherwise, ERROR);<br>• `pick` / `receive` with `createInstance` (service entry, or the start of a callable subprocess);<br>• `tibex:receiveEvent` (process starters: timer, JMS, file poller, HTTP receiver …);<br>• `tibex:activityExtension`: the palette activity type comes from its `bwext:BWActivity/@activityTypeID` (e.g. `bw.jdbc.JDBCQuery`), and its configuration (SQL, destination, timer interval, resource) from the `value` attributes;<br>• `invoke`: Call Process when its partner link has a `tibex:ReferenceWire processName`, otherwise a REST / SOAP reference binding (path, HTTP method, HTTP client resource);<br>• `forEach` / `while` / `repeatUntil` / `if`, and `faultHandlers` (`catch` / `catchAll`);<br>• `tibex:ProcessInterface` input / output |
+| `META-INF/module.bwm` | Components (which processes are entry points), REST / SOAP **service bindings**, and module properties. For each binding: base path, path, every operation's HTTP method, query / path parameters and response codes, the listener connector and the Swagger descriptor. One process can serve several services; each `pick` / `onMessage` branch is labelled with its operation (e.g. `api — POST /api/v1/messages; GET /api/v1/messages; GET /api/v1/ping`) |
+| `src/**/*.java`, `lib/*.jar` | Java Invoke / Java Method activities are linked to their class source. The packages it imports tell which system it reaches (e.g. `io.nats.client` → NATS); the jars are listed. A class found only compiled in a project jar is REVIEW; a class found nowhere is a BLOCKER |
+| `META-INF/*.substvar`, `.application/META-INF/*.substvar` | Module / application properties (names only; an application override `//<module>//NAME` is the module's NAME). TIBCO engine properties (`BW.APPNODE.NAME`, `BW.HOST.NAME`, `BW.MODULE.*` …) are runtime values, not configuration: listed under `engine_variables`, not migrated |
+| `Resources/**/*.<kind>Resource` | Shared resources: kind, database vendor, module properties used (`substitutionBindings`) |
+| `Schemas/*.xsd`, `Service Descriptors/*.wsdl` / `*.json` / `*.yaml` | Contracts (XML profiles; Swagger / OpenAPI for REST) |
 
 ### What the parser gives you (use all of it in the plan)
 
@@ -33,10 +42,14 @@ Run `python scripts/tibco_parser.py <project> --outline [--json]`.
 
 | Output (IR) | Content |
 |---|---|
-| `consolidation.process_outlines` | BW5: the process in transition order from the starter, labelled with XPath conditions, `otherwise` and `error` paths. BW6: the BPEL scope tree |
-| `mappings` | Mapper / activity input bindings: `xsl:value-of` / `copy-of` select → target element path, with `for-each` loop context and `if` / `when` conditions (BW6 escaped `inputBinding` expressions are parsed too) |
-| `steps[].config.config` | Activity configuration (SQL statement, destination, URL, path, file name, operation, timeout). Credentials are never included |
-| gaps | A mapper with no bindings, unknown plugin activity, or Call Process outside the project → BLOCKER. Java activities → REVIEW. Shared resources and global variables → placeholders |
+| `consolidation.integrations[]` | One per entry point, with `trigger` and `trigger_detail` (`api — POST /orders`, `soap — operation GetOrder`, `schedule — timer every 15 Minute`, `http — HTTP Receiver on /Processes/...`, `listener — ... <destination>`) |
+| `consolidation.process_outlines` | Each process in transition order from its starter: XPath / `otherwise` / `error` labels, group bodies, catch paths (BW 5); link conditions, fault handlers and loop bodies (BW 6) |
+| `consolidation.shared_resources` | Every shared resource used: kind, vendor, global variables / module properties it uses |
+| `consolidation.global_variables`, `secret_variables` | Variable / property names, and which ones hold credentials |
+| `mappings` | Mapper / activity input bindings: `xsl:value-of` / `copy-of` select → target element path, with `for-each` loop context and `if` / `when` conditions (BW 6 escaped `inputBinding` expressions are parsed too). Each activity's own bindings only |
+| `steps[].config` | `tibco_activity_type`, Boomi target, `config` (SQL statement, destination, URL / path, HTTP method, file name, operation, timer interval, timeout), `resources`, `resource_kinds`, `database_vendor`. Credentials are never included |
+| `contracts` | Schema files, service descriptors, and each process's input / output |
+| gaps | **BLOCKERs:**<br>• a mapper with no bindings;<br>• an unknown plugin activity;<br>• a Call Process outside the project;<br>• a checkpoint.<br>**REVIEW:** Java activities, OS / engine commands, ActiveEnterprise adapters, shared / job variables, spawned Call Process.<br>**Placeholders:** shared resources and global variables |
 
 ## TIBCO construct → Boomi target (DRAFT)
 
@@ -58,7 +71,14 @@ Run `python scripts/tibco_parser.py <project> --outline [--json]`.
 | Catch group, error transition, Generate Error, Rethrow, BW6 catch/catchAll/throw | Try/Catch + Exception | Standard error-handling pattern on every process |
 | Checkpoint / transactional groups (XA) | **No direct equivalent — RED** | Redesign recovery/idempotency |
 | Java Code / Java Method activity | Data Process / Groovy / Map function — port the algorithm | Flag AMBER; never auto-translated |
-| Write To Log | Notify / Message shape | |
+| Write To Log, Inspector | Notify / Message shape (Inspector is debugging only: usually dropped) | |
+| Send HTTP Response, SOAP Send Reply / Fault, JMS Reply, BW6 `reply` | Return Documents in the `LISTENER_` / `MAIN_` (mapped response) | Not an outbound call |
+| Shared Variable / Job Shared Variable, Get / Set Context | Dynamic Process Property (job scope) or persisted Process Property / Document Cache / Cross Reference (engine scope) | Boomi keeps no memory between executions |
+| Execute External Command, Engine Command | No direct equivalent: a connector or script | REVIEW |
+| Java Invoke / Java Method calling a client library (NATS, MQ, Kafka, …) | The Boomi connector for that system if one exists (`/marketplace`); otherwise a Groovy script with the library as a Custom Library | REVIEW: port the class's algorithm from its source |
+| HTTP Connector resource of a REST / SOAP service binding | Boomi's shared web server / API Gateway (`LISTENER_` + API Service component). Not a connection | |
+| ActiveEnterprise adapter activities (`plugin.ae.*`) | The matching Boomi connector (SAP, Siebel, …) | Check `/marketplace` |
+| Null / Empty / internal start-end | Nothing (outline only) | |
 | Global variables (`*.substvar`) | Process properties | Values `<PLACEHOLDER_PROCESS_PROPERTY_VALUE>` |
 | Unrecognised/custom plugin activity | — | BLOCKER until its behaviour is described |
 
@@ -138,5 +158,11 @@ and state each redesign and why for architect review. Preserve business behavior
 
 - **Placeholder** (built, tracked via `scripts/placeholder_registry.py`): shared-resource endpoints and credentials, global-variable (.substvar) values.
 - **BLOCKER** (integration not built, gap reported for the architect): Call Process targets outside the project, unrecognised plugin activities, checkpoint/XA redesign without an agreed approach, missing schemas.
-  `build_readiness.py` classifies them. `/migration-plan` asks for the missing information.
-  Nothing is ever generated as a skeleton, dummy process or stub. Never guess, never fabricate.
+  `build_readiness.py` classifies them, and `/migration-plan` lists what is needed. Nothing is
+  generated as a skeleton, dummy process or stub on Copilot's initiative. Never guess, never
+  fabricate.
+- **Placeholder process** (architect override): `MODIFY PLAN: <gap id> placeholder` builds the
+  integration now, with a `PLACEHOLDER_<Subject>_<gap id>` subprocess where the missing logic
+  belongs, e.g. `PLACEHOLDER_GetPrice_G1a2b3c` for a Call Process into a library that isn't in
+  the folder. It raises an error naming the gap until replaced, or passes documents through
+  with `placeholder passthrough`. `/deploy` refuses PROD while it remains.

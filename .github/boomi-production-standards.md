@@ -16,6 +16,17 @@ build). `scripts/process_quality.py` enforces the mechanical parts before anythi
 architect supplies (`MODIFY PLAN`), never by default. A process that cannot be built completely
 is reported, not stubbed. Everything else follows the standard defaults in §8.
 
+**Placeholder process (architect override only).** When the architect wants the pipeline built
+before a blocker's logic is known, `MODIFY PLAN: <gap id> placeholder` builds the integration
+with a `PLACEHOLDER_<Subject>_<gap id>` subprocess in the missing step's place
+(`scripts/placeholder_process.py`):
+- Passthrough start, Try/Catch, a `[PLACEHOLDER-PROCESS]` Notify naming the gap, then an
+  Exception (`fail`, the default) or Return Documents (`passthrough`). The catch path re-throws.
+- Its "Done" return path is wired into the caller, so only the subprocess changes when the real
+  logic arrives.
+- It is recorded in `placeholders.json` and refused for PROD by `/deploy`.
+- It is never created unasked.
+
 ## 2. Modular structure
 
 ```
@@ -166,4 +177,4 @@ the behaviour; `MODIFY PLAN: <id> <change>` overrides any of them, for all integ
 | C21 | Unknown values | all | `<PLACEHOLDER_*>`, set later by environment extensions |
 | G… | Review items | as listed | Standard handling per category (`build_readiness.DEFAULT_HANDLING`), e.g. custom code translated per the source guide, health endpoints dropped |
 | G… | Project-wide gaps | all integrations | Applied to every integration until `MODIFY PLAN: G… applies to MAIN_x` narrows it |
-| G… | Blockers | as listed | **Not defaulted.** Listed as "Not built - information needed" |
+| G… | Blockers | as listed | **Not defaulted.** Listed as "Not built - information needed"; `MODIFY PLAN: <G-id> placeholder` builds it around a placeholder process instead |

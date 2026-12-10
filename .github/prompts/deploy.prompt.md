@@ -27,6 +27,13 @@ defined by `BOOMI_ENVIRONMENT_ID_STG` / `BOOMI_ENVIRONMENT_ID_PROD`.
    a connection whose credential is still `<PLACEHOLDER_...>` to anywhere beyond a
    throwaway test environment needs an explicit architect confirmation first; halt and warn
    before a PROD deploy if any remain unresolved.
+5a. **Placeholder processes.** Run
+   `python scripts/placeholder_process.py check --flow-name <folder> --env <stg|prod>` (and for
+   the project's shared folder). For STG it lists any placeholder process (an architect
+   override that stands in for missing logic) as a warning: say which gaps they stand in for.
+   For PROD it exits 1 while any remain: **halt**. This one is not overridable here; the
+   architect replaces the logic first (`/migration-plan` → `MODIFY PLAN: <gap id> <the missing
+   information>` → `/migrate`).
 6. **Handler prerequisites.** If `MigrationPlan/handlers.json` uses `process_route`: Process
    Route participants are not bundled with the parent process. Before deploying, confirm that
    the handler Process Route component(s) and their handler subprocesses are already deployed

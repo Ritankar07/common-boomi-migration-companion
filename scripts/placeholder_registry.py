@@ -48,9 +48,13 @@ PLACEHOLDER_KINDS = {
     "PROCESS_PROPERTY_VALUE": "<PLACEHOLDER_PROCESS_PROPERTY_VALUE>",
     "CONNECTION_SECRET": "<PLACEHOLDER_CONNECTION_SECRET>",
     "ENVIRONMENT_VALUE": "<PLACEHOLDER_ENVIRONMENT_VALUE>",
-    # Connection-level values only. Unknown PROCESS LOGIC is never a placeholder: it is a
-    # BLOCKER reported by build_readiness.py and the integration is not built.
+    # Connection-level values only. Unknown PROCESS LOGIC is never a placeholder value: it is a
+    # BLOCKER reported by build_readiness.py and the integration is not built, unless the
+    # architect overrides it with MODIFY PLAN: <gap> placeholder (kind PLACEHOLDER_PROCESS).
     "CONNECTOR": "<PLACEHOLDER_CONNECTOR>",
+    # A whole placeholder subprocess the architect requested in place of missing logic
+    # (scripts/placeholder_process.py). Must be replaced before PROD.
+    "PLACEHOLDER_PROCESS": "<PLACEHOLDER_PROCESS>",
     # No common handler in this project: a labelled Notify sits in the handler slot.
     "AUDIT_HANDLER": "<PLACEHOLDER_AUDIT_HANDLER>",
     "ERROR_HANDLER": "<PLACEHOLDER_ERROR_HANDLER>",

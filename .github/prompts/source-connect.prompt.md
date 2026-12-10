@@ -81,11 +81,14 @@ plan, where the architect can change it with `MODIFY PLAN`.
    `imports/*.json`, `connections/*.json` (sanitized), `scripts/*.js` (JavaScript hooks),
    lookups, file definitions, API definitions. Uses `scripts/celigo_parser.py`.
 
-   **TIBCO** — BusinessWorks 5.x `Processes/**/*.process` or 6.x `**/*.bwp`, `*.substvar`
-   global variables, shared resources (`*.sharedjdbc`, `*.sharedhttp`, `*.sharedjmscon`,
-   `*.httpConnection`, …), `*.xsd`/`*.wsdl`/`*.dtd`. Uses `scripts/tibco_parser.py`. Prefer a
-   complete project directory over hand-picked files — Call Process references and shared
-   resources make dependencies essential.
+   **TIBCO** — a BusinessWorks 5.x Designer project (`**/*.process`, `*.serviceagent`,
+   `defaultVars/**/*.substvar`, shared resources `*.sharedjdbc` / `*.sharedhttp` /
+   `*.sharedjmscon` / …) or a 6.x / CE application module (`**/*.bwp`, `META-INF/module.bwm`,
+   `Resources/**/*Resource`, `*.substvar`), plus `*.xsd` / `*.wsdl` / service descriptors. An
+   `.ear` / module `.jar` is unpacked automatically. Uses `scripts/tibco_parser.py`. Ask for the
+   complete project (BW 6: with its `.application` project and shared modules) rather than
+   hand-picked files: Call Process references, service bindings and shared resources make the
+   dependencies essential. See `tibco-source/README.md`.
 
    **TDD** — a Technical Design Document (`.md`/`.txt`/`.docx`/`.pdf`, optionally with `.xlsx`/`.csv`
    data-mapping files it refers to; start from `templates/tdd-input-template.md`) describing integrations, systems, data contracts,

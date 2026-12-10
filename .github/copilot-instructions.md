@@ -22,7 +22,9 @@ in the current session (`YES MIGRATE`, `APPROVE PLAN`).
 `LISTENER_` / `MAIN_` / `Common_` structure, Try/Catch on every process, audit at START / END /
 ERROR (metadata only), common handlers through a Process Route (or placeholder Notify slots),
 idempotency, volumes and process options decided on purpose. A process is **never** generated as
-a skeleton: if core logic is unknown, the integration is reported as BLOCKED with its gaps.
+a skeleton: if core logic is unknown, the integration is reported as BLOCKED with its gaps. The
+only exception is the architect's explicit `MODIFY PLAN: <gap id> placeholder`, which builds that
+integration around a named, tracked placeholder process (see "Gaps: Blockers vs Placeholders").
 
 ## Running in VS Code (environment)
 
@@ -172,9 +174,24 @@ Details and per-platform notes: `.github/sources/<source_type>.md`.
   numbered consideration in `considerations.md` (`plan_considerations.py build`). The architect
   changes any of them with `MODIFY PLAN: <id> <change>`; blockers are listed with what they need
   and supplied the same way. Missing logic is never defaulted.
+- **Placeholder process (architect override).** To build the rest of a pipeline before the
+  missing logic is known, the architect writes `MODIFY PLAN: <gap id> placeholder` (or
+  `... placeholder passthrough`, or `MODIFY PLAN: all blockers placeholder`). The gap becomes
+  **PLACEHOLDER_PROCESS** (`build_readiness.py placeholder`), the integration becomes buildable,
+  and `/migrate` builds a `PLACEHOLDER_<Subject>_<gap id>` subprocess with
+  `scripts/placeholder_process.py` at the missing step's position:
+  - default `fail`: it raises an Exception naming the gap, so documents fail through the
+    standard error path;
+  - `passthrough`: it passes documents through unchanged, for testing.
+
+  It is labelled `[PLACEHOLDER-PROCESS]`, recorded in `placeholders.json`, checked by the
+  quality gate (`--role placeholder`, refused unless requested) and **refused for PROD** by
+  `/deploy`. Never create one on your own initiative. Gaps with no step to stand in for (missing
+  source, unreachable flow) can't take one.
 - After `APPROVE PLAN`, `/migrate` builds **only** BUILDABLE (and accepted) components. Blocked
   integrations are listed in the validation report with their gaps. They are never built as
-  skeletons, dummy processes or "NOT IMPLEMENTED" shapes. `/migrate` never loops back to the plan.
+  skeletons, dummy processes or "NOT IMPLEMENTED" shapes; the only stand-ins are the placeholder
+  processes the architect requested. `/migrate` never loops back to the plan.
 - One Map per input message, with external field-transformation calls inside the map.
 - Every process has Try/Catch error handling, and every `MAIN_` audits START / END / ERROR.
 
@@ -344,8 +361,9 @@ a placeholder is never a guessed real-looking value, always the literal token.
 
 Placeholders are **only** for values: connection properties, credentials, endpoints and
 environment values. Missing **process logic** (trigger, system, data contract, step behaviour,
-mapping rules, an unavailable called service) is never a placeholder. It is a BLOCKER: the
-integration is not built and the gap is reported (see "Gaps: Blockers vs Placeholders").
+mapping rules, an unavailable called service) is never a placeholder *value*. It is a BLOCKER:
+the integration is not built and the gap is reported, unless the architect overrides it with a
+placeholder process (see "Gaps: Blockers vs Placeholders").
 
 ## Migration Output Structure
 
@@ -396,7 +414,8 @@ migration-output/
   - a *value* that isn't known (connection properties, credentials, endpoints, environment
     values): a `<PLACEHOLDER_*>`;
   - *logic* that isn't known (trigger, system, data contract, a step's behaviour, mapping rules):
-    a BLOCKER listed in the plan; the integration isn't built until `MODIFY PLAN` supplies it.
+    a BLOCKER listed in the plan; the integration isn't built until `MODIFY PLAN` supplies it
+    or asks for a placeholder process in its place.
   Never invent a Boomi componentId, a handler property name, a source configuration value or a
   credential. Ask a question only when nothing can proceed without it (e.g. which of several
   source folders to use, or a repository URL that wasn't given).

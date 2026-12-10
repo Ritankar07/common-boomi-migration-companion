@@ -130,7 +130,9 @@ The authoritative mapping specification for IIB, webMethods and Celigo is
 - **Don't guess.** Unknown values become tracked `<PLACEHOLDER_*>` literals. Unknown **logic**
   becomes a reported BLOCKER and is never invented.
 - **No skeleton processes.** If an integration's core logic is unknown, it is not built. The
-  gaps are reported instead of producing a stub, a dummy process or a "TODO" shape.
+  gaps are reported instead of producing a stub, a dummy process or a "TODO" shape. The only
+  exception is a placeholder process the architect asks for with `MODIFY PLAN: <gap> placeholder`:
+  named, tracked, failing loudly by default, and refused for PROD.
 - **Redesign for Boomi.** Every source step must be accounted for. How it is built follows
   Boomi best practice, and every redesign is stated in the blueprint.
 - **One `MAIN_` process per integration.** It holds all of that integration's logic and
@@ -163,7 +165,7 @@ The authoritative mapping specification for IIB, webMethods and Celigo is
 | 4. Plan | `/migration-plan` | Standard defaults applied (no questions), the considerations list, the blueprint for each interface and a passing coverage check. Change anything with **`MODIFY PLAN`**. Gate: **`APPROVE PLAN`** |
 | 5. Migrate | `/migrate` | Step 0 creates the output folders. Components are generated, quality-gated and pushed in dependency order, then validated automatically |
 | 6. Re-push | `/push` | Choice-driven re-push of pending, new, changed or single components |
-| 7. Deploy | `/deploy` | STG, then PROD. Checks that the handler Process Route is deployed and that no placeholder credentials remain |
+| 7. Deploy | `/deploy` | STG, then PROD. Checks that the handler Process Route is deployed and that no placeholder credentials remain; refuses PROD while a placeholder process remains |
 | 7a. API management | `/boomi-apim` | APIM plan with defaults (`MODIFY APIM`, `APPROVE APIM`): gateway plan, authentication, consumers and keys; or an API Control Plane product, or Cloud API Management service |
 | 8. Test & document | `/unittest`, `/document` | Test cases, API test data, Postman collections, and the TDD / mapping spec / migration report (Markdown or Confluence) |
 
@@ -226,11 +228,23 @@ Every parser has a CLI with `--json` (the IR) and `--outline` (a readable step t
 | **PLACEHOLDER** | Connection properties, credentials, endpoints, environment / process-property values | Built with `<PLACEHOLDER_*>` values and tracked in the validation report |
 | **REVIEW** | Custom code that is present and will be translated, built-ins, Common_ candidates, health endpoints, PDF-reconstructed text | Built with the standard handling for its category, listed as a consideration (change it with `MODIFY PLAN`) |
 | **INFO** | Defaults applied (e.g. standard error handling) | Informational |
+| **PLACEHOLDER_PROCESS** | A BLOCKER the architect overrode with `MODIFY PLAN: <gap id> placeholder` | The integration **is built**, with a `PLACEHOLDER_<Subject>_<gap id>` subprocess in the missing step's place. It raises an error until replaced (or passes documents through with `placeholder passthrough`). `/deploy` refuses PROD while one remains |
 
 A BLOCKED `Common_` blocks every integration that uses it. Project-wide gaps apply to all
 integrations unless `MODIFY PLAN: <gap id> applies to MAIN_x` narrows them. Blockers are not
 asked one by one: the plan lists each with what it needs, and
 `MODIFY PLAN: <gap id> <information>` supplies it. They are never defaulted.
+
+To build the rest of a pipeline before a blocker's logic is known, write
+`MODIFY PLAN: <gap id> placeholder` (or `MODIFY PLAN: all blockers placeholder`). The placeholder
+process is:
+- named and labelled `[PLACEHOLDER-PROCESS]`;
+- tracked in the gap report and the validation report;
+- wired into the caller, so replacing it later changes only that subprocess.
+
+`MODIFY PLAN: <gap id> <information>` replaces it, and `MODIFY PLAN: <gap id> reset` undoes the
+override. A missing source or an unreachable flow can't take one, because there's no step to
+stand in for.
 
 ### Changing the plan
 
@@ -399,7 +413,7 @@ requirements.txt                   Python packages (installed into .venv by /set
 | Connect & layout | `repo_connect.py`, `output_layout.py` (session, project short name, plan key, Step 0), `scaffold.py` (manual folder creation) |
 | Gaps, defaults & coverage | `build_readiness.py` (incl. `apply-defaults`, `attribute`), `plan_considerations.py`, `coverage_verifier.py` |
 | Handlers & quality | `handler_config.py`, `process_quality.py` |
-| Build & push | `component_registry.py`, `placeholder_registry.py`, `dependency_resolver.py` (incl. cross-folder dependencies and the quality gate), `boomi_push.py`, `boomi_pull.py` |
+| Build & push | `component_registry.py`, `placeholder_registry.py`, `placeholder_process.py` (placeholder processes requested with `MODIFY PLAN`), `dependency_resolver.py` (incl. cross-folder dependencies and the quality gate), `boomi_push.py`, `boomi_pull.py` |
 | Validate & operate | `migration_validator.py`, `boomi_deploy.py`, `boomi_undeploy.py`, `boomi_logs.py`, `boomi_folder.py`, `boomi_branch.py`, `boomi_marketplace.py`, `boomi_env_check.py` |
 | Analysis outputs | `asis_doc.py` (`/as-is-doc`, Mermaid + draw.io), `feasibility_report.py` (`/feasibility-study`) |
 | API management | `apim.py` (`/boomi-apim`: gateway, acp, cam, plus design / openapi / apply) |

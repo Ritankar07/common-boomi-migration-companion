@@ -82,20 +82,33 @@ redesign guidance and placeholder rules. Never apply another platform's guide.
    - **Also reported:** shared exports / imports, disabled flows, and missing exports, imports,
      scripts or next flows.
 
-   **TIBCO** (`source_type == "tibco"`) — `scripts/tibco_parser.py` parses BW 5.x
-   `*.process` and BW 6.x `*.bwp` (starters/receives, activities, groups, transitions,
-   Call Process), `*.substvar` global variables, shared-resource references and
-   `*.xsd`/`*.wsdl` schemas into an `IntegrationIR` with the same six-dimension scoring and
-   the same call-graph `consolidation` block as webMethods (integration entry points =
-   processes with a starter or that nothing else calls).
-   - **Outline:** `--outline` prints each BW5 process in transition order, with XPath /
-     otherwise / error transition labels.
-   - **Mappings:** mapper and activity **input bindings** (`xsl:value-of` / `copy-of`,
+   **TIBCO** (`source_type == "tibco"`) — `python scripts/tibco_parser.py <project> --outline`
+   parses BW 5.x Designer projects and BW 6.x / CE modules (the full list of artifacts is in
+   `.github/sources/tibco.md`) into an `IntegrationIR` with the same six-dimension scoring and
+   the same call-graph `consolidation` block as webMethods.
+   - **Entry points:**
+     - processes with a starter: BW 5 event sources and Service Agent operations; BW 6
+       `receiveEvent` starters, `pick` / `receive` services and `module.bwm` components;
+     - processes that nothing else calls.
+
+     Each gets `trigger_detail` (e.g. `api — POST /orders`, `schedule — timer every 15 Minute`).
+     Call Process (BW 5 `processName`, BW 6 `ReferenceWire`) builds the call graph.
+   - **Outline:** each process in transition order: XPath / otherwise / error labels, group
+     bodies and catch paths (BW 5), link conditions, loops and fault handlers (BW 6).
+   - **Mappings:** each activity's own **input bindings** (`xsl:value-of` / `copy-of`,
      `for-each`, `if`) become field-level IR mappings. A mapper with no bindings is a BLOCKER.
-   - **Activity config:** SQL statements, destinations, URLs, file names and operations are
-     recorded; credentials are excluded.
-   - **Flagged for the gap report:** unrecognised plugin activities, Java activities and
-     checkpoints.
+   - **Activity config:** BW 6 activity types come from `activityTypeID`. SQL statements,
+     destinations, URLs / paths, HTTP methods, file names, timer intervals and operations are
+     recorded. Shared resources get their kind and database vendor; global variables / module
+     properties are recorded by name. Credentials and values are excluded.
+   - **Flagged for the gap report:**
+     - unrecognised plugin activities, Call Process outside the project and checkpoints
+       (BLOCKER);
+     - Java activities, OS commands, adapters and shared variables (REVIEW).
+   - **Check the parse:** if an expected process is missing or shows "none (called/manual)",
+     look at the outline and the folder structure (`tibco-source/README.md`). The usual cause
+     is a partial export: a missing `module.bwm`, `.serviceagent`, library project or shared
+     module.
 
    **TDD** (`source_type == "tdd"`) — `scripts/tdd_parser.py` reads the TDD
    (`.md`/`.txt`/`.docx`/`.pdf`) and any Excel/CSV data-mapping files referenced from it and builds an `IntegrationIR` from its integrations, process

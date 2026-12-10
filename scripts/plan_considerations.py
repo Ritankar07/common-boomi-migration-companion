@@ -14,7 +14,10 @@ Considerations come from:
              REVIEW gaps      -> the standard handling applied (DEFAULT_HANDLING)
              project-wide gap -> applied to all integrations (narrow with `scope`)
              BLOCKER          -> "Not built: needs ..." (missing logic is never defaulted;
-                                 supply it with `set --id G<id> --value "..."`)
+                                 supply it with `set --id G<id> --value "..."`, or build the
+                                 rest of the pipeline now with `--value placeholder`)
+             PLACEHOLDER_PROCESS -> blocker overridden by the architect: built around a named
+                                 placeholder subprocess (replace it before PROD)
 
 Usage:
   python scripts/plan_considerations.py build  --flow-name N
@@ -23,7 +26,11 @@ Usage:
   python scripts/plan_considerations.py set    --flow-name N --id G1a2b3c --value "CRM = Salesforce REST API, Account object"
   python scripts/plan_considerations.py set    --flow-name N --id C01 --value OrderMgmt      # or --value standalone
   python scripts/plan_considerations.py scope  --flow-name N --id G1a2b3c --integration MAIN_A [--integration MAIN_B]
+  python scripts/plan_considerations.py set    --flow-name N --id G1a2b3c --value placeholder              # placeholder process, raises an error
+  python scripts/plan_considerations.py set    --flow-name N --id G1a2b3c --value "placeholder passthrough"  # placeholder process, passes documents through
+  python scripts/plan_considerations.py set    --flow-name N --id BLOCKERS --value placeholder             # every open blocker that can take one
   python scripts/plan_considerations.py reset  --flow-name N --id C09
+  python scripts/plan_considerations.py reset  --flow-name N --id G1a2b3c      # undo a gap's resolution / placeholder
   python scripts/plan_considerations.py effective --flow-name N --id C09 --integration MAIN_X
 """
 
@@ -39,6 +46,9 @@ from pathlib import Path
 import boomi_common as common
 import build_readiness as br
 import output_layout as ol
+
+# MODIFY PLAN: <gap> placeholder [passthrough | fail]
+PLACEHOLDER_VALUE = re.compile(r"placeholder(?:[ -]process)?(?:\s+(pass-?through|fail))?")
 
 API, EVENT, BATCH, UNKNOWN = "api", "event", "batch", "unknown"
 CLASS_LABEL = {API: "API / webhook", EVENT: "event / listener", BATCH: "scheduled / batch", UNKNOWN: "trigger unknown"}
@@ -223,12 +233,23 @@ def build(flow: str) -> dict:
                                              if g.get("scope", "").startswith("project") else ""),
                 "Missing logic is never defaulted or stubbed", kind="blocker",
                 change=f'MODIFY PLAN: {g["id"]} <the missing information>'
+                       + (f'  or  MODIFY PLAN: {g["id"]} placeholder' if g["category"] not in br.NO_PLACEHOLDER
+                          else f"  ({br.NO_PLACEHOLDER[g['category']]})")
                        + (f'  or  MODIFY PLAN: {g["id"]} applies to MAIN_x' if g.get("scope", "").startswith("project") else ""))
+        elif g["severity"] == "PLACEHOLDER_PROCESS":
+            add(g["id"], "Built with a placeholder process", scope,
+                f"{g['placeholder_process']} stands in for: {g['finding']} — "
+                + ("raises an error (fails the document through the standard error path) until replaced."
+                   if g.get("placeholder_mode") == "fail" else "passes documents through unchanged until replaced."),
+                "Architect override (MODIFY PLAN); /deploy refuses PROD until it is replaced", kind="placeholder",
+                change=f'MODIFY PLAN: {g["id"]} <the missing information>  (replaces the placeholder)  or  '
+                       f'MODIFY PLAN: {g["id"]} placeholder {"passthrough" if g.get("placeholder_mode") == "fail" else "fail"}  or  '
+                       f'MODIFY PLAN: {g["id"]} reset')
         elif g["severity"] == "RESOLVED":
             add(g["id"], "Resolved gap", scope, f"Resolved: {g.get('resolution', '')}", "Architect (MODIFY PLAN)",
                 kind="resolved", change=f'MODIFY PLAN: {g["id"]} <corrected information>')
 
-    order = {"config": 0, "standard": 0, "review": 1, "blocker": 2, "resolved": 3}
+    order = {"config": 0, "standard": 0, "review": 1, "blocker": 2, "placeholder": 3, "resolved": 4}
     items.sort(key=lambda i: (order[i["kind"]], i["id"]))
     out = {"flow_name": flow, "integrations": {n: CLASS_LABEL[c] for n, c in sorted(ints.items())},
            "blocked": readiness.get("blocked", []), "items": items, "overrides": overrides}
@@ -248,6 +269,7 @@ def render_md(d: dict) -> str:
     sections = [("Design decisions (standard defaults)", ("standard", "config")),
                 ("Review items (standard handling applied)", ("review",)),
                 ("Not built - information needed", ("blocker",)),
+                ("Built with a placeholder process (architect override)", ("placeholder",)),
                 ("Resolved", ("resolved",))]
     for title, kinds in sections:
         rows = [i for i in d["items"] if i["kind"] in kinds]
@@ -285,8 +307,18 @@ def set_value(flow: str, cid: str, value: str, ints: list[str] | None) -> dict:
     value = value.strip()
     if not value:
         raise ValueError("a value is required")
+    ph = PLACEHOLDER_VALUE.fullmatch(value.lower())
+    if cid.upper() in ("BLOCKERS", "ALL-BLOCKERS", "ALL") and ph:
+        br.placeholder(flow, "all", "passthrough" if ph.group(1) and "pass" in ph.group(1) else "fail")
+        br.apply_defaults(flow)
+        return build(flow)
     if cid.startswith("G"):
-        br.resolve(flow, cid, value)
+        if ph:
+            br.placeholder(flow, cid, "passthrough" if ph.group(1) and "pass" in ph.group(1) else "fail")
+        elif value.lower() in ("reset", "clear", "undo"):
+            br.clear(flow, cid)
+        else:
+            br.resolve(flow, cid, value)
         br.apply_defaults(flow)   # newly unblocked integrations get the standard handling too
         return build(flow)
     if cid == "C01":
@@ -310,6 +342,10 @@ def set_value(flow: str, cid: str, value: str, ints: list[str] | None) -> dict:
 
 
 def reset(flow: str, cid: str) -> dict:
+    if cid.startswith("G"):
+        br.clear(flow, cid)
+        br.apply_defaults(flow)
+        return build(flow)
     d = _load_json(plan_file(flow, "considerations.json"))
     d.get("overrides", {}).pop(cid, None)
     plan_file(flow, "considerations.json").write_text(json.dumps(d, indent=2), encoding="utf-8")
@@ -347,9 +383,9 @@ def main() -> int:
     except (KeyError, ValueError, FileNotFoundError) as ex:
         print(f"ERROR: {ex}", file=sys.stderr)
         return 1
-    counts = {k: sum(1 for i in d["items"] if i["kind"] == k) for k in ("standard", "config", "review", "blocker")}
+    counts = {k: sum(1 for i in d["items"] if i["kind"] == k) for k in ("standard", "config", "review", "blocker", "placeholder")}
     print(f"Considerations: {counts['standard'] + counts['config']} design decisions, {counts['review']} review items "
-          f"handled by default, {counts['blocker']} not-built gap(s).")
+          f"handled by default, {counts['blocker']} not-built gap(s), {counts['placeholder']} placeholder process(es).")
     print(f"Written: {plan_file(a.flow_name, 'considerations.md')}")
     return 0
 

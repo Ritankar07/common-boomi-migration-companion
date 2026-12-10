@@ -13,6 +13,14 @@ Rule (architect-approved):
   REVIEW      -> built, but the architect must check it at APPROVE PLAN (custom code that
                  IS present in the source and will be translated, PDF-reconstructed text, ...).
   INFO        -> informational (defaults applied, e.g. standard error handling).
+  PLACEHOLDER_PROCESS
+              -> a BLOCKER the architect explicitly overrode with
+                 `MODIFY PLAN: <gap> placeholder [passthrough]`: the integration IS built, and the
+                 missing logic is a named, tracked PLACEHOLDER_<Subject>_<gap> subprocess at the
+                 step's position (scripts/placeholder_process.py). By default it raises an
+                 Exception, so the gap fails loudly through the standard error path; `passthrough`
+                 passes documents through unchanged. Never applied by default. Deployment to PROD
+                 is refused while any placeholder process remains.
 
 A blocker on a Common_ subprocess blocks every integration that uses it. Gaps that can't be
 attributed to one integration are PROJECT gaps.
@@ -22,6 +30,8 @@ attributed to one integration are PROJECT gaps.
   - applies every project-wide gap to all integrations (the safe default; a project-wide
     BLOCKER therefore holds every integration until it is resolved or narrowed);
   - leaves BLOCKERs as they are: missing logic is never defaulted.
+The architect then either supplies the information (`resolve`) or, to build the rest of the
+pipeline now, overrides a blocker with a placeholder process (`placeholder`).
 Each of these is listed as a consideration in the plan. The architect changes them with
 MODIFY PLAN, which calls `resolve` (supply the information / override the handling) or
 `attribute` (say which integrations a project-wide gap really concerns).
@@ -33,6 +43,8 @@ Usage:
   python scripts/build_readiness.py accept  --flow-name N --integration MAIN_X   # accept one integration's REVIEW items
   python scripts/build_readiness.py apply-defaults --flow-name N                 # standard handling for REVIEW + project gaps
   python scripts/build_readiness.py attribute --flow-name N --gap G3 --integration MAIN_A [--integration MAIN_B]
+  python scripts/build_readiness.py placeholder --flow-name N --gap G3 [--mode fail|passthrough]   # or --gap all
+  python scripts/build_readiness.py clear   --flow-name N --gap G3      # undo a resolution / placeholder override
   python scripts/build_readiness.py show    --flow-name N
 """
 
@@ -51,6 +63,8 @@ import common_ir as ir_mod
 
 # Ordered: first match wins. (severity, category, regex on the lower-cased finding)
 RULES: list[tuple[str, str, str]] = [
+    ("REVIEW", "shared-state", r"shared variable|job variable|process context activity"),
+    ("REVIEW", "async-call", r"is spawned \(asynchronous\)"),
     ("INFO", "default-applied", r"standard basic error handling pattern is applied|/unittest derives them"),
     ("REVIEW", "builtin-service", r"built-in service"),
     ("REVIEW", "unused-common", r"is not called by any integration"),
@@ -88,9 +102,33 @@ DEFAULT_HANDLING = {
     "pdf-structure": "Built from the structure reconstructed from the PDF; the blueprint shows it for checking.",
     "health-endpoint": "Dropped: health and liveness are covered by Boomi runtime monitoring and API management.",
     "shared-candidate": "Built as a Common_ subprocess when 2+ integrations use it; otherwise folded into the MAIN_.",
+    "shared-state": "Job variables become Dynamic Process Properties; engine-wide shared variables become a persisted Process Property, Document Cache or Cross Reference table, named in the blueprint.",
+    "async-call": "Process Call with wait=false (fire and forget), as the source spawned it; the blueprint says so.",
     "custom-code": "Translated to connector operations, map functions or Groovy per the source guide; the translation is shown in the blueprint.",
     "unclassified": "Handled to the production standard; the blueprint states how.",
 }
+
+
+# Blockers a placeholder process cannot stand in for: there is no step to put it in.
+NO_PLACEHOLDER = {
+    "missing-source": "there is no source to build from: add the files (re-run /analyze)",
+    "unreachable-flow": "the flow is not reachable from any entry point: confirm its entry point (MODIFY PLAN: <gap> entry ...) "
+                        "or drop it as dead code (MODIFY PLAN: <gap> drop: dead code)",
+}
+PLACEHOLDER_MODES = ("fail", "passthrough")
+
+
+def placeholder_name(g: dict) -> str:
+    """PLACEHOLDER_<Subject>_<gap id>: the subject is the first quoted name in the finding
+    (the missing process / activity type / mapper), else the gap category."""
+    quoted = re.findall(r"'([^']+)'", g.get("finding", ""))
+    subj = ""
+    if quoted:
+        last = [x for x in re.split(r"[./:\\ #]", quoted[0]) if x]
+        subj = last[-1] if last else ""
+    subj = subj or g.get("category", "Gap")
+    subj = "".join(w[:1].upper() + w[1:] for w in re.split(r"[^A-Za-z0-9]+", subj) if w)[:40] or "Gap"
+    return f"PLACEHOLDER_{subj}_{g['id']}"
 
 
 def _plan(flow: str) -> Path:
@@ -140,6 +178,7 @@ def assess(flow: str, ir: ir_mod.IntegrationIR | None = None) -> dict:
     accepted = set(prev.get("accepted_review", []))
     default_handling = prev.get("default_handling", {})
     attributions = prev.get("attributions", {})
+    overrides = prev.get("placeholder_overrides", {})
     scope_all = bool(prev.get("project_scope_all"))
     cons = ir.consolidation or {}
 
@@ -165,6 +204,12 @@ def assess(flow: str, ir: ir_mod.IntegrationIR | None = None) -> dict:
             g["resolution"] = resolutions[gid]
             if sev == "BLOCKER":
                 g["severity"] = "RESOLVED"
+        elif gid in overrides and sev == "BLOCKER":
+            g["severity"] = "PLACEHOLDER_PROCESS"
+            g["placeholder_process"] = overrides[gid]["process"]
+            g["placeholder_mode"] = overrides[gid]["mode"]
+            g["resolution"] = (f"Placeholder process {overrides[gid]['process']} "
+                               f"({'raises an error until replaced' if overrides[gid]['mode'] == 'fail' else 'passes documents through unchanged'})")
         gaps.append(g)
         if not g["components"] or g.get("scope", "").startswith("project"):
             project_gaps.append(gid)
@@ -200,11 +245,14 @@ def assess(flow: str, ir: ir_mod.IntegrationIR | None = None) -> dict:
         result_components[c] = {
             "kind": comps[c]["kind"], "status": st, "gaps": comps[c]["gaps"],
             "blocked_by_dependency": inherited, "uses": comps[c].get("uses", []),
+            "placeholder_processes": sorted(by_id[x]["placeholder_process"] for x in comps[c]["gaps"]
+                                            if by_id[x]["severity"] == "PLACEHOLDER_PROCESS"),
         }
 
     out = {
         "flow_name": flow,
-        "rule": "BLOCKER = core logic unknown (not built); PLACEHOLDER = connection/credential/environment value",
+        "rule": "BLOCKER = core logic unknown (not built); PLACEHOLDER = connection/credential/environment value; "
+                "PLACEHOLDER_PROCESS = blocker the architect overrode: built around a tracked placeholder subprocess",
         "components": result_components,
         "gaps": gaps,
         "project_gaps": project_gaps,
@@ -212,6 +260,11 @@ def assess(flow: str, ir: ir_mod.IntegrationIR | None = None) -> dict:
         "accepted_review": sorted(accepted),
         "default_handling": default_handling,
         "attributions": attributions,
+        "placeholder_overrides": overrides,
+        "placeholder_processes": [
+            {"gap": g["id"], "process": g["placeholder_process"], "mode": g["placeholder_mode"],
+             "category": g["category"], "components": g["components"], "finding": g["finding"]}
+            for g in gaps if g["severity"] == "PLACEHOLDER_PROCESS"],
         "project_scope_all": scope_all,
         "buildable": sorted(c for c, v in result_components.items() if v["status"] == "BUILDABLE"),
         "blocked": sorted(c for c, v in result_components.items() if v["status"] == "BLOCKED"),
@@ -235,6 +288,47 @@ def resolve(flow: str, gap_id: str, answer: str) -> dict:
     if not answer.strip():
         raise ValueError("an answer is required — BLOCKERs are resolved only with the architect's information")
     d["resolutions"][gap_id] = answer.strip()
+    d.get("placeholder_overrides", {}).pop(gap_id, None)   # real information supersedes a placeholder
+    readiness_path(flow).write_text(json.dumps(d, indent=2), encoding="utf-8")
+    return assess(flow)
+
+
+def placeholder(flow: str, gap_id: str, mode: str = "fail") -> dict:
+    """Architect override (MODIFY PLAN: <gap> placeholder [passthrough]): build the integration
+    with a named placeholder subprocess in place of the missing logic instead of blocking it.
+    gap_id may be 'all' for every open BLOCKER that a placeholder can stand in for."""
+    if mode not in PLACEHOLDER_MODES:
+        raise ValueError(f"mode must be one of {', '.join(PLACEHOLDER_MODES)}")
+    d = assess(flow)
+    by_id = {g["id"]: g for g in d["gaps"]}
+    if gap_id.lower() == "all":
+        targets = [g for g in d["gaps"] if g["severity"] in ("BLOCKER", "PLACEHOLDER_PROCESS") and g["category"] not in NO_PLACEHOLDER]
+        if not targets:
+            raise ValueError("no open blockers that a placeholder process can stand in for")
+    else:
+        if gap_id not in by_id:
+            raise KeyError(f"unknown gap id {gap_id}")
+        g = by_id[gap_id]
+        if g["severity"] not in ("BLOCKER", "PLACEHOLDER_PROCESS"):
+            raise ValueError(f"{gap_id} is {g['severity']}, not a BLOCKER — only blockers take a placeholder process")
+        if g["category"] in NO_PLACEHOLDER:
+            raise ValueError(f"{gap_id} ({g['category']}) can't take a placeholder process: {NO_PLACEHOLDER[g['category']]}")
+        targets = [g]
+    d = load(flow)
+    ov = d.setdefault("placeholder_overrides", {})
+    for g in targets:
+        ov[g["id"]] = {"mode": mode, "process": placeholder_name(g)}
+    readiness_path(flow).write_text(json.dumps(d, indent=2), encoding="utf-8")
+    return assess(flow)
+
+
+def clear(flow: str, gap_id: str) -> dict:
+    """Undo MODIFY PLAN on a gap: drop its resolution or placeholder override (back to BLOCKER/REVIEW)."""
+    d = load(flow)
+    if gap_id not in {g["id"] for g in d["gaps"]}:
+        raise KeyError(f"unknown gap id {gap_id}")
+    d.get("resolutions", {}).pop(gap_id, None)
+    d.get("placeholder_overrides", {}).pop(gap_id, None)
     readiness_path(flow).write_text(json.dumps(d, indent=2), encoding="utf-8")
     return assess(flow)
 
@@ -284,17 +378,27 @@ def render_md(d: dict) -> str:
              "Every gap found in the source. **BLOCKER** = core logic unknown: that integration is not built "
              "(no skeleton processes) until the architect supplies the information. **PLACEHOLDER** = connection, "
              "credential or environment value: built and tracked as `<PLACEHOLDER_*>`. **REVIEW** = built after the "
-             "standard handling (shown in the plan's considerations) or the architect's MODIFY PLAN override.", "",
+             "standard handling (shown in the plan's considerations) or the architect's MODIFY PLAN override. "
+             "**PLACEHOLDER_PROCESS** = a blocker the architect overrode with `MODIFY PLAN: <gap> placeholder`: the "
+             "integration is built around a named placeholder subprocess that must be replaced before PROD.", "",
              "## Build readiness", "", "| Component | Kind | Status | Gaps | Blocked by dependency |", "|---|---|---|---|---|"]
     for c, v in sorted(d["components"].items(), key=lambda kv: (STATUS_ORDER[kv[1]["status"]] * -1, kv[0])):
         lines.append(f"| {c} | {v['kind']} | **{v['status']}** | {', '.join(v['gaps']) or '-'} | {', '.join(v['blocked_by_dependency']) or '-'} |")
     lines += ["", "## Gaps", "", "| Id | Severity | Category | Applies to | Finding | Resolution |", "|---|---|---|---|---|---|"]
-    order = {"BLOCKER": 0, "REVIEW": 1, "PLACEHOLDER": 2, "RESOLVED": 3, "INFO": 4}
+    order = {"BLOCKER": 0, "PLACEHOLDER_PROCESS": 1, "REVIEW": 2, "PLACEHOLDER": 3, "RESOLVED": 4, "INFO": 5}
     for g in sorted(d["gaps"], key=lambda g: (order.get(g["severity"], 9), g["id"])):
         lines.append(f"| {g['id']} | {g['severity']} | {g['category']} | {', '.join(g['components']) or '**project**'} | "
                      f"{g['finding'].replace('|', '/')} | {(g.get('resolution') or g.get('default_handling', '')).replace('|', '/') or '-'} |")
     if not d["gaps"]:
         lines.append("| - | - | - | - | No gaps found | - |")
+    if d.get("placeholder_processes"):
+        lines += ["", "## Placeholder processes (architect override)", "",
+                  "| Process | Gap | Behaviour | Used by | Stands in for |", "|---|---|---|---|---|"]
+        for p in d["placeholder_processes"]:
+            lines.append(f"| {p['process']} | {p['gap']} | {'raises an error' if p['mode'] == 'fail' else 'passes documents through'} | "
+                         f"{', '.join(p['components']) or 'project'} | {p['finding'].replace('|', '/')} |")
+        lines += ["", "Replace each one with the real logic (`MODIFY PLAN: <gap> <the missing information>`, then "
+                  "`/migrate`). `/deploy` refuses PROD while any placeholder process remains."]
     if any(gaps[g]["severity"] in ("BLOCKER", "REVIEW") for g in d["project_gaps"]):
         lines += ["", "Project-wide gaps (no single integration) put every integration in REVIEW until "
                   "`/migration-plan` applies the defaults (they then apply to all integrations)."]
@@ -311,6 +415,9 @@ def main() -> int:
     sub.add_parser("apply-defaults").add_argument("--flow-name", required=True)
     at = sub.add_parser("attribute"); at.add_argument("--flow-name", required=True); at.add_argument("--gap", required=True)
     at.add_argument("--integration", action="append", required=True)
+    ph = sub.add_parser("placeholder"); ph.add_argument("--flow-name", required=True); ph.add_argument("--gap", required=True, help="gap id or 'all'")
+    ph.add_argument("--mode", choices=PLACEHOLDER_MODES, default="fail")
+    cl = sub.add_parser("clear"); cl.add_argument("--flow-name", required=True); cl.add_argument("--gap", required=True)
     a = ap.parse_args()
     try:
         if a.cmd == "assess":
@@ -323,6 +430,10 @@ def main() -> int:
             d = apply_defaults(a.flow_name)
         elif a.cmd == "attribute":
             d = attribute(a.flow_name, a.gap, a.integration)
+        elif a.cmd == "placeholder":
+            d = placeholder(a.flow_name, a.gap, a.mode)
+        elif a.cmd == "clear":
+            d = clear(a.flow_name, a.gap)
         else:
             d = load(a.flow_name)
     except (KeyError, ValueError, FileNotFoundError) as e:
@@ -333,6 +444,8 @@ def main() -> int:
     print(f"BUILDABLE: {', '.join(d['buildable']) or '-'}")
     print(f"REVIEW:    {', '.join(d['review']) or '-'}")
     print(f"BLOCKED:   {', '.join(d['blocked']) or '-'}")
+    if d.get("placeholder_processes"):
+        print(f"PLACEHOLDER PROCESSES: {', '.join(p['process'] for p in d['placeholder_processes'])}")
     print(f"Gap report: {_plan(a.flow_name) / 'gap-report.md'}")
     return 0
 

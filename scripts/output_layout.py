@@ -132,8 +132,11 @@ def step0(key: str, interfaces: list[str] | None = None) -> list[dict]:
         raise RuntimeError(f"Not buildable (BLOCKED/unaccepted REVIEW): {', '.join(not_ok)}")
 
     commons = sorted({u for m in mains for u in comps.get(m, {}).get("uses", []) if u in buildable})
+    import placeholder_process  # placeholder processes for a Common_ or several integrations live in the shared folder
+    shared_ph = sorted(p for p, v in placeholder_process.placement(readiness).items()
+                       if v["where"] == "shared" and (not v["components"] or set(v["components"]) & (set(mains) | set(commons))))
     created = []
-    shared = shared_folder(s, key) if commons else None
+    shared = shared_folder(s, key) if commons or shared_ph else None
 
     def make(folder: str, kind: str, members: list[str]):
         root = common.create_output_structure(folder)
@@ -164,13 +167,17 @@ def step0(key: str, interfaces: list[str] | None = None) -> list[dict]:
         created.append({"folder": folder, "kind": kind, "members": members, "path": str(root)})
 
     if shared:
-        make(shared, "shared", commons)
+        make(shared, "shared", commons + shared_ph)
     listeners = set()
     if (staged / "source-ir.json").exists():
         cons = json.loads((staged / "source-ir.json").read_text(encoding="utf-8")).get("consolidation", {}) or {}
         listeners = {i["process"] for i in cons.get("integrations", []) if i.get("is_listener") or i.get("kind") == "api"}
+    own_ph = {v["main"]: [] for v in placeholder_process.placement(readiness).values() if v["where"] == "interface"}
+    for p, v in placeholder_process.placement(readiness).items():
+        if v["where"] == "interface":
+            own_ph[v["main"]].append(p)
     for m in mains:
-        members = [m] + ([f"LISTENER_{interface_name(m)}"] if m in listeners else [])
+        members = [m] + ([f"LISTENER_{interface_name(m)}"] if m in listeners else []) + sorted(own_ph.get(m, []))
         make(folder_for(m, s), "interface", members)
     return created
 

@@ -189,8 +189,18 @@ def assess(key: str, only: list[str] | None) -> dict:
                           "references": refs, "note": note})
             if note:
                 conditions.append(f"{proto} '{asis.system_of(n.step)}': {note}")
-        my_gaps = [g for g in gaps if name in (g.get("components") or []) or not g.get("components")]
-        blockers = [g for g in my_gaps if g["severity"] == "BLOCKER"]
+        mine, todo = {name}, list((comps.get(name) or {}).get("uses", []))   # + the Common_ subprocesses it calls
+        while todo:
+            u = todo.pop()
+            if u not in mine:
+                mine.add(u)
+                todo += (comps.get(u) or {}).get("uses", [])
+        my_gaps = [g for g in gaps if mine & set(g.get("components") or []) or not g.get("components")]
+        # A placeholder process (MODIFY PLAN override) lets the pipeline be built, but the logic is
+        # still missing: for feasibility it stays a blocker, named with its stand-in.
+        blockers = [g if g["severity"] == "BLOCKER" else
+                    {**g, "finding": f"{g['finding']} (built for now as placeholder process {g.get('placeholder_process')})"}
+                    for g in my_gaps if g["severity"] in ("BLOCKER", "PLACEHOLDER_PROCESS")]
         reviews = [g for g in my_gaps if g["severity"] == "REVIEW"]
         for g in blockers:
             if g["category"] == "not-a-boomi-pattern":
@@ -201,6 +211,8 @@ def assess(key: str, only: list[str] | None) -> dict:
         if tier == "amber":
             conditions.append("AMBER complexity: " + "; ".join(f"{k}: {v.get('reason')}" for k, v in dims.items()
                                                                 if v.get("tier") == "amber")[:300])
+        conditions = list(dict.fromkeys(conditions))   # one line per distinct condition
+        conns = list({(x["endpoint"], x["direction"], x["protocol"]): x for x in conns}.values())
         if notfeasible:
             verdict = "NOT FEASIBLE IN BOOMI AS-IS"
         elif [g for g in blockers if g not in redesign]:

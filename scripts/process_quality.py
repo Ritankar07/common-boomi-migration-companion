@@ -17,6 +17,10 @@ ERRORS (process must not be pushed):
   - unwired outbound path (toShape missing / "unset")
   - skeleton process: no business shapes (map / connector / decision / process call / ...)
   - "NOT IMPLEMENTED" / "TODO" / "<PLACEHOLDER_PROCESS_LOGIC>" text in the process
+  - role "placeholder" (PLACEHOLDER_<Subject>_<gap>): only accepted when the architect requested
+    it with MODIFY PLAN (readiness.json placeholder_processes); it must carry the
+    [PLACEHOLDER-PROCESS] Notify and keep Try/Catch with a re-throw. Never a way around the
+    no-skeleton rule for anything else.
   - unresolved {{component:...}} token is fine before push; a hard-coded secret is not
 WARNINGS:
   - [PLACEHOLDER] handler Notify shapes present (tracked for replacement)
@@ -24,6 +28,7 @@ WARNINGS:
 
 Usage:
   python scripts/process_quality.py --flow-name N --file processes/MAIN_X.xml --role main
+  python scripts/process_quality.py --flow-name N --file processes/PLACEHOLDER_X_G1a2b3c.xml --role placeholder
 """
 
 from __future__ import annotations
@@ -167,13 +172,20 @@ def check_xml(xml_text: str, role: str, hc: handler_config.HandlerConfig | None,
             errors.append("listener catch path must return an error response (Return Documents) or raise an Exception")
         if not any(t == "processcall" for t in types.values()):
             errors.append("listener must delegate to its MAIN_ process via a Process Call (thin listener architecture)")
+    elif role == "placeholder":
+        tagged = [n for n, s in shapes.items() if types[n] == "notify" and "[PLACEHOLDER-PROCESS]" in _label(s)]
+        if not tagged:
+            errors.append("placeholder process without its [PLACEHOLDER-PROCESS] Notify — it must be unmistakable")
+        if catch_paths and not {n for n in catch_paths if types[n] == "exception"}:
+            errors.append("placeholder process catch path must re-throw (Exception shape) to the caller")
+        warnings.append("placeholder process (architect override): stands in for missing logic — replace before PROD")
     elif role == "common":
         if catch_paths and not ({n for n in catch_paths if types[n] == "exception"} or set(slot("ERROR HANDLER")) & catch_paths):
             errors.append("Common_ subprocess catch path must re-throw (Exception shape) to the caller or call the ERROR HANDLER")
 
     # Skeleton detection
     business = [n for n, t in types.items() if t not in NON_BUSINESS]
-    if role != "listener" and not business:
+    if role not in ("listener", "placeholder") and not business:
         errors.append("skeleton process: no business shapes (map/connector/decision/process call/...) — not built per the no-skeleton rule")
 
     text = xml_text if isinstance(xml_text, str) else xml_text.decode("utf-8", "replace")
@@ -201,12 +213,21 @@ def check_file(flow_name: str, local_file: str, role: str, is_listener: bool = F
         hc = handler_config.load(flow_name)
     except FileNotFoundError as e:
         return [str(e)], []
-    return check_xml(path.read_text(encoding="utf-8"), role, hc, is_listener)
+    errs, warns = check_xml(path.read_text(encoding="utf-8"), role, hc, is_listener)
+    if role == "placeholder":
+        import placeholder_process
+        requested = {p["process"] for p in placeholder_process.for_folder(flow_name)}
+        if path.stem not in requested:
+            errs.append(f"{path.stem} is not a placeholder process requested with MODIFY PLAN for this folder "
+                        f"(readiness.json placeholder_processes) — missing logic is otherwise a BLOCKER, never a stub")
+    return errs, warns
 
 
 def role_for(name: str, entry: dict) -> str:
     if entry.get("role"):
         return entry["role"]
+    if name.startswith("PLACEHOLDER_"):
+        return "placeholder"
     if entry.get("is_listener"):
         return "listener"
     return "main" if name.startswith("MAIN_") else "common"
@@ -216,7 +237,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--flow-name", required=True)
     ap.add_argument("--file", required=True, help="path relative to migration-output/<flow>/")
-    ap.add_argument("--role", choices=["main", "common", "listener"], required=True)
+    ap.add_argument("--role", choices=["main", "common", "listener", "placeholder"], required=True)
     a = ap.parse_args()
     errs, warns = check_file(a.flow_name, a.file, a.role)
     for w in warns:
