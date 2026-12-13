@@ -21,10 +21,10 @@ Dispositions:
   native       -> handled natively by Boomi (e.g. retry, msg)  (needs boomi_component + reason)
   placeholder  -> ONLY for connection items (conn:*): built with <PLACEHOLDER_*> values
                   (needs boomi_component + reason). Process logic is never a placeholder.
-  blocked      -> belongs to a component build_readiness marks BLOCKED; not built
-                  (needs reason = the gap id(s))
-  stand-in     -> source logic the architect chose to build as a placeholder process
-                  (MODIFY PLAN: <gap> placeholder): boomi_component = the PLACEHOLDER_<...>_<gap>
+  blocked      -> belongs to a component build_readiness marks BLOCKED (most of its logic is
+                  unknown, or kept blocking); not built (needs reason = the gap id(s))
+  stand-in     -> source logic built as a placeholder process (automatically under C22, or
+                  MODIFY PLAN: <gap> placeholder): boomi_component = the PLACEHOLDER_<...>_<gap>
                   process from readiness.json, reason = the gap id
   dropped      -> intentionally not migrated                   (needs reason)
 
@@ -150,6 +150,10 @@ def check(flow_name: str, stage: str = "plan") -> tuple[bool, list[str], list[st
         _rd = build_readiness.load(flow_name)
         blocked_set = set(_rd.get("blocked", []))
         stand_ins = {p["process"] for p in _rd.get("placeholder_processes", [])}
+        pend = _rd.get("pending_lookups", [])
+        if pend and stage == "plan":
+            errors.append(f"documentation lookup pending for {', '.join(pend)}: look each one up in the official vendor / "
+                          "Boomi documentation and record it (build_readiness.py lookups / lookup) before APPROVE PLAN")
     except FileNotFoundError:
         blocked_set, stand_ins = set(), set()
         warnings.append("readiness.json not found — run `coverage_verifier.py gaps` (build_readiness) first")
@@ -179,10 +183,10 @@ def check(flow_name: str, stage: str = "plan") -> tuple[bool, list[str], list[st
         problem = False
         if d == "placeholder" and not k.startswith("conn:"):
             errors.append(f"{k}: process logic cannot be a placeholder value — map it, mark it 'blocked' with the gap id, "
-                          f"or 'stand-in' when the architect asked for a placeholder process"); problem = True
+                          f"or 'stand-in' when it is built as a placeholder process"); problem = True
         if d == "stand-in" and e.get("boomi_component", "") not in stand_ins:
-            errors.append(f"{k}: 'stand-in' needs a placeholder process requested with MODIFY PLAN "
-                          f"(readiness.json placeholder_processes), not '{e.get('boomi_component', '')}'"); problem = True
+            errors.append(f"{k}: 'stand-in' needs a placeholder process listed in readiness.json "
+                          f"(placeholder_processes), not '{e.get('boomi_component', '')}'"); problem = True
         if d == "mapped" and str(e.get("boomi_component", "")).startswith("PLACEHOLDER_"):
             errors.append(f"{k}: a PLACEHOLDER_ process is a 'stand-in', not 'mapped'"); problem = True
         if d == "blocked":

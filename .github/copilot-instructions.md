@@ -21,10 +21,12 @@ in the current session (`YES MIGRATE`, `APPROVE PLAN`).
 [`.github/boomi-production-standards.md`](boomi-production-standards.md): modular
 `LISTENER_` / `MAIN_` / `Common_` structure, Try/Catch on every process, audit at START / END /
 ERROR (metadata only), common handlers through a Process Route (or placeholder Notify slots),
-idempotency, volumes and process options decided on purpose. A process is **never** generated as
-a skeleton: if core logic is unknown, the integration is reported as BLOCKED with its gaps. The
-only exception is the architect's explicit `MODIFY PLAN: <gap id> placeholder`, which builds that
-integration around a named, tracked placeholder process (see "Gaps: Blockers vs Placeholders").
+idempotency, volumes and process options decided on purpose. Missing logic is **never
+guessed**. A detail of a well-known application (Salesforce, SAP, ServiceNow, ...) is first looked
+up in the official vendor and Boomi documentation. What stays unknown is built as a named,
+tracked placeholder process with a note, and the rest of the integration is built; only when
+most of an integration's logic is unknown (above C22, default 50%) is it reported as BLOCKED (see
+"Gaps: Blockers vs Placeholders"). No unnamed skeletons, dummy processes or "NOT IMPLEMENTED" shapes.
 
 ## Running in VS Code (environment)
 
@@ -160,38 +162,59 @@ Details and per-platform notes: `.github/sources/<source_type>.md`.
 ## Gaps: Blockers vs Placeholders (no skeletons)
 
 - `/analyze` runs the full gap analysis: `coverage_verifier.py gaps` → `build_readiness.py`
-  writes `readiness.json` + `gap-report.md`. Each gap is **BLOCKER** (core logic unknown:
-  trigger, source/target system, data contract, a step's business logic, mapping rules, a called
-  service that isn't available), **PLACEHOLDER** (connection properties, credentials, endpoints,
-  environment values), **REVIEW** (built after architect acceptance, e.g. custom code present in
-  the source) or **INFO**.
-- Each component is **BUILDABLE**, **REVIEW** or **BLOCKED**. A blocked `Common_` blocks every
-  integration that uses it.
+  writes `readiness.json` + `gap-report.md`. Each gap is **LOOKUP** (about a well-known
+  application, to be looked up), missing logic (source/target system, data contract, a step's
+  business logic, mapping rules, a called service that isn't available), **PLACEHOLDER**
+  (connection properties, credentials, endpoints, environment values), **REVIEW** (built with the
+  standard handling, e.g. custom code present in the source, an unknown trigger) or **INFO**.
+- **Look up well-known applications first.** A gap that names an application in
+  `scripts/known_apps.py` (Salesforce, SAP, SuccessFactors, ServiceNow, Workday, NetSuite,
+  Dynamics 365, Microsoft 365, Azure, AWS, Google Cloud, Snowflake, Shopify, Stripe, HubSpot,
+  Zendesk, Atlassian, Slack, Coupa, Concur, Twilio, Zoho, Box, Kafka, IBM MQ, NATS) is
+  **LOOKUP** until it has been looked up. `/analyze` does this for every one
+  (`build_readiness.py lookups` lists them, with the queries, pages and local references):
+  1. read the local Boomi references it names (`references/...`);
+  2. search the web (your web search tool if the chat has one; otherwise `#fetch` the official
+     pages it lists), **official sources only**: the vendor's documentation domains and Boomi's
+     (help.boomi.com, developer.boomi.com, community.boomi.com). Never a blog, forum or Q&A site;
+  3. also read the source step's own configuration for the exact object / function / table name;
+  4. record it: `build_readiness.py lookup --gap G… --found "<the details>" --source <official URL or
+     references/ path>` (the gap is RESOLVED, with its source), or `--not-found --searched "<queries
+     and pages checked>"` (it is then missing logic). The script rejects a non-official source.
+  The project's own logic (its custom code, its own subprocesses, its business rules) is never
+  looked up on the web; only the published interface of a standard application is.
+  `APPROVE PLAN` is not possible while a lookup is pending (the coverage check fails).
+- **Missing logic is built as a placeholder process (C22).** Each integration's unknown-logic
+  share is its open logic gaps over its source steps. While it is at most the C22 threshold
+  (default 50%), every logic gap becomes **PLACEHOLDER_PROCESS** automatically: `/migrate` builds a
+  `PLACEHOLDER_<Subject>_<gap id>` subprocess with `scripts/placeholder_process.py` at the missing
+  step's position, with a note of what it stands in for, and builds the rest of the integration:
+  - default `fail`: it raises an Exception naming the gap, so documents fail through the
+    standard error path;
+  - `passthrough`: it passes documents through unchanged (automatic for a checkpoint, whose
+    recovery is redesigned; on request for others).
+
+  It is labelled `[PLACEHOLDER-PROCESS]`, recorded in `placeholders.json`, checked by the
+  quality gate (`--role placeholder`, refused unless listed in `readiness.json`) and **refused
+  for PROD** by `/deploy`.
+- **BLOCKED** (not built): more of the integration's logic is unknown than C22 allows, there is
+  nothing to put a placeholder in (missing source, unreachable flow, no business logic found),
+  or the architect kept a gap blocking. A blocked `Common_` blocks every integration that uses it.
+- Each component is **BUILDABLE**, **REVIEW**, **LOOKUP** or **BLOCKED**.
 - `/migration-plan` **does not ask design questions.** It applies industry-standard defaults
   (`.github/boomi-production-standards.md` §8): standard handling for REVIEW items
   (`build_readiness.py apply-defaults`), the project's handlers or placeholder slots
   (`handler_config.py auto`), and standard design decisions per trigger type. Every default is a
   numbered consideration in `considerations.md` (`plan_considerations.py build`). The architect
-  changes any of them with `MODIFY PLAN: <id> <change>`; blockers are listed with what they need
-  and supplied the same way. Missing logic is never defaulted.
-- **Placeholder process (architect override).** To build the rest of a pipeline before the
-  missing logic is known, the architect writes `MODIFY PLAN: <gap id> placeholder` (or
-  `... placeholder passthrough`, or `MODIFY PLAN: all blockers placeholder`). The gap becomes
-  **PLACEHOLDER_PROCESS** (`build_readiness.py placeholder`), the integration becomes buildable,
-  and `/migrate` builds a `PLACEHOLDER_<Subject>_<gap id>` subprocess with
-  `scripts/placeholder_process.py` at the missing step's position:
-  - default `fail`: it raises an Exception naming the gap, so documents fail through the
-    standard error path;
-  - `passthrough`: it passes documents through unchanged, for testing.
-
-  It is labelled `[PLACEHOLDER-PROCESS]`, recorded in `placeholders.json`, checked by the
-  quality gate (`--role placeholder`, refused unless requested) and **refused for PROD** by
-  `/deploy`. Never create one on your own initiative. Gaps with no step to stand in for (missing
-  source, unreachable flow) can't take one.
-- After `APPROVE PLAN`, `/migrate` builds **only** BUILDABLE (and accepted) components. Blocked
-  integrations are listed in the validation report with their gaps. They are never built as
-  skeletons, dummy processes or "NOT IMPLEMENTED" shapes; the only stand-ins are the placeholder
-  processes the architect requested. `/migrate` never loops back to the plan.
+  changes any of them with `MODIFY PLAN: <id> <change>`: `MODIFY PLAN: <gap> <information>`
+  replaces a placeholder or unblocks; `MODIFY PLAN: <gap> block` keeps one gap blocking;
+  `MODIFY PLAN: C22 70%` changes the threshold; `MODIFY PLAN: <gap> placeholder [passthrough]`
+  (or `all blockers placeholder`) forces placeholders on a mostly-unknown integration or switches
+  the mode.
+- After `APPROVE PLAN`, `/migrate` builds the BUILDABLE (and accepted) components, placeholder
+  processes included. Blocked integrations are listed in the validation report with their gaps.
+  The only stand-ins are the placeholder processes in `readiness.json`. `/migrate` never loops
+  back to the plan.
 - One Map per input message, with external field-transformation calls inside the map.
 - Every process has Try/Catch error handling, and every `MAIN_` audits START / END / ERROR.
 
@@ -268,7 +291,8 @@ connection, by default.
   - Output goes to `.migration-staging/<key>/AsIs/`; Step 0 copies it into
     `Documentations/as-is/`.
 - **`/feasibility-study`** (`scripts/feasibility_report.py`) gives each integration a verdict:
-  FEASIBLE, WITH CONDITIONS, AFTER REDESIGN, BLOCKED or NOT FEASIBLE AS-IS.
+  FEASIBLE, WITH CONDITIONS, WITH PLACEHOLDERS, AFTER REDESIGN, PENDING DOCUMENTATION LOOKUP,
+  BLOCKED or NOT FEASIBLE AS-IS.
   - Every construct and connector is checked against the files in `references/`, and the
     report cites the file.
   - The report adds complexity, blockers, conditions and an indicative effort size.
@@ -338,7 +362,8 @@ LISTENER_<Name>  (WSS/listener Start, Try/Catch, HTTP concerns only)
    └─ Error   → map to an error response with the correct status code → Return Documents
 ```
 
-`MAIN_<Name>` stays testable in Boomi Test Mode because of its Passthrough Start. Register the
+`MAIN_<Name>` is tested through the listener endpoint, and its output is in the parent's process
+log, both read through the Platform API (`boomi_platform.py api-test` / `logs`). Register the
 listener with `metadata={"role": "listener", "is_listener": True, "integration": "MAIN_<Name>"}`.
 Apply this automatically to every listener/API integration; the architect doesn't have to ask
 for it.
@@ -361,9 +386,9 @@ a placeholder is never a guessed real-looking value, always the literal token.
 
 Placeholders are **only** for values: connection properties, credentials, endpoints and
 environment values. Missing **process logic** (trigger, system, data contract, step behaviour,
-mapping rules, an unavailable called service) is never a placeholder *value*. It is a BLOCKER:
-the integration is not built and the gap is reported, unless the architect overrides it with a
-placeholder process (see "Gaps: Blockers vs Placeholders").
+mapping rules, an unavailable called service) is never a placeholder *value*. It is a placeholder
+*process* (or, when most of the integration is unknown, a blocked integration); see "Gaps:
+Blockers vs Placeholders".
 
 ## Migration Output Structure
 
@@ -414,8 +439,9 @@ migration-output/
   - a *value* that isn't known (connection properties, credentials, endpoints, environment
     values): a `<PLACEHOLDER_*>`;
   - *logic* that isn't known (trigger, system, data contract, a step's behaviour, mapping rules):
-    a BLOCKER listed in the plan; the integration isn't built until `MODIFY PLAN` supplies it
-    or asks for a placeholder process in its place.
+    looked up first when it belongs to a well-known application, otherwise built as a placeholder
+    process with a note (or, when most of the integration is unknown, a blocked integration)
+    until `MODIFY PLAN` supplies it.
   Never invent a Boomi componentId, a handler property name, a source configuration value or a
   credential. Ask a question only when nothing can proceed without it (e.g. which of several
   source folders to use, or a repository URL that wasn't given).
@@ -493,13 +519,24 @@ source folders (read-only; never edited by this workspace).
 - Never generate or push a **certificate** component (uploaded by a user in the UI) or an
   **OAuth 2.0 connection** (created in the UI and found by connection discovery; a pushed copy
   would overwrite its client secret). `boomi_push.py` refuses both.
+- **Boomi Platform API, not the Boomi UI.** Testing, execution records, process logs, deployment
+  checks, environment extensions and process schedules go through `scripts/boomi_platform.py`
+  (ExecutionRequest, ExecutionRecord, ProcessLog, DeployedPackage, EnvironmentExtensions,
+  ProcessSchedules). Never ask the architect to open Test mode, Process Reporting or Atom
+  Management to do or check something the API can do. Tests and executions run on STG only
+  (the script refuses a PROD runtime); extension and schedule changes are dry runs until
+  `--apply`, and PROD needs `--confirm-prod` after the architect confirms in chat. Secret
+  extension values come from `.env` keys named in `extension-values.<env>.json`, never from chat.
+  What Boomi genuinely offers no API for stays a listed UI step, said plainly: API Gateway
+  policies, creating an Authentication Source, detaching a plan, uploading certificates and the
+  OAuth 2.0 grant.
 - Boomi API-token authentication sends the user as `BOOMI_TOKEN.<BOOMI_USERNAME>`
   (`boomi_common.api_token_user`); `.env` holds the plain username.
 
 ## Relationship to Sibling Workspace
 
 The Boomi-side push/deploy/document scripts (`boomi_common.py`, `boomi_push.py`,
-`boomi_deploy.py`, `boomi_pull.py`, `boomi_folder.py`, `boomi_logs.py`, `boomi_branch.py`,
+`boomi_deploy.py`, `boomi_pull.py`, `boomi_folder.py`, `boomi_logs.py`, `boomi_platform.py`, `boomi_branch.py`,
 `boomi_marketplace.py`, `confluence_push.py`, `scaffold.py`) are intentionally
 API-compatible with `aina-services-interop-boomi-companion` so both workspaces can share a
 Boomi account, folder conventions, and documentation pipeline. That workspace's Java / .NET /

@@ -89,16 +89,23 @@ What you get:
   / setters, TDD tables / Excel sheets).
 - **The gap report** (`.migration-staging/<plan-key>/MigrationPlan/gap-report.md`), produced by
   `coverage_verifier.py gaps`:
-  - **BLOCKER:** core logic unknown, so the integration won't be built;
+  - **LOOKUP:** about a well-known application (Salesforce, SAP, ServiceNow, ...). Copilot
+    looks it up before it can count as missing: first the local Boomi references, then the
+    vendor's and Boomi's official documentation on the web (never blogs or forums). Found, it is
+    resolved and the source is recorded in the gap report; not found, it is missing logic.
+  - **Missing logic:** built as a placeholder process (`PLACEHOLDER_<Subject>_<gap id>`) where
+    the logic belongs, with a note, and the rest of the integration is built. It raises an error
+    naming the gap until you replace it. `/deploy` refuses PROD while one remains;
+  - **BLOCKER:** most of the integration's logic is unknown (above C22, default 50% of its
+    steps), or there's nothing to put a placeholder in, so the integration won't be built;
   - **PLACEHOLDER:** a connection or environment value;
   - **REVIEW:** needs your acceptance;
-  - each integration is BUILDABLE / REVIEW / BLOCKED.
+  - each integration is BUILDABLE / REVIEW / LOOKUP / BLOCKED, with its unknown-logic share.
 
-  A BLOCKER doesn't have to hold the whole pipeline back. In `/migration-plan`,
-  `MODIFY PLAN: <gap id> placeholder` builds that integration with a placeholder process
-  (`PLACEHOLDER_<Subject>_<gap id>`) where the missing logic belongs. It raises an error naming
-  the gap until you replace it; `placeholder passthrough` passes documents through instead.
-  `/deploy` refuses PROD while one remains.
+  In `/migration-plan` you can change this per gap: `MODIFY PLAN: <gap id> block` builds no
+  placeholder for it, `MODIFY PLAN: <gap id> placeholder passthrough` passes documents through
+  instead of failing, `MODIFY PLAN: C22 70%` moves the threshold, and
+  `MODIFY PLAN: all blockers placeholder` builds even the mostly-unknown integrations.
 
 Copilot also reads the source itself and adds anything the static parser missed. It says so
 openly and never quietly reclassifies a gap.
@@ -168,7 +175,8 @@ items have their risks restated.
 
 1. **Standard defaults, no questions.** Copilot runs:
    - `build_readiness.py apply-defaults`: every REVIEW item gets the standard handling for its
-     category; project-wide gaps apply to all integrations; BLOCKERs stay blocked;
+     category; project-wide gaps apply to all integrations; missing logic becomes placeholder
+     processes, or blocks an integration that is mostly unknown (C22);
    - `handler_config.py auto`: the project's handlers when `.env` configures them and they verify
      in Boomi, otherwise `[PLACEHOLDER]` Notify slots (with the reason);
    - `plan_considerations.py build`: the numbered **considerations** list (`considerations.md`).
@@ -280,11 +288,19 @@ dependency resolver and quality gate.
 STG comes first. PROD requires a confirmed STG run in the same session.
 
 - **Handler check:** the common handler Process Route and its subprocesses must already be
-  deployed in the target environment. Process Route participants are not bundled with the
+  deployed in the target environment, checked with the DeployedPackage query
+  (`boomi_platform.py deployments`). Process Route participants are not bundled with the
   parent, and the companion never deploys them on the project's behalf.
 - **Placeholder check:** remaining placeholder credentials or handler slots give a warning
   before STG and block PROD unless you confirm.
-- **Status:** deployment status is polled, not assumed.
+- **Status:** deployment status is polled and confirmed by the DeployedPackage query, not
+  assumed and not checked in the UI.
+- **Environment extensions:** `extensions template` writes
+  `properties/extension-values.<env>.json` from the placeholders. You type the non-secret
+  values there and put secrets in `.env` under the key names it lists. `extensions apply` shows
+  a dry run, then sends them with `--apply` (PROD also needs `--confirm-prod`).
+- **Schedules:** schedule-triggered integrations get their run schedule from the source timer
+  through the ProcessSchedules API (`schedule set`, dry run first).
 
 ## 7a. Put APIs under API management (API integrations)
 
@@ -331,10 +347,15 @@ scripted. PROD repeats the same steps when you ask.
 - test cases from every logic branch in the source;
 - AUDIT START / END / ERROR and ERROR HANDLER assertions;
 - one negative test per Try/Catch;
-- a Test mode checklist for each Passthrough `MAIN_`.
+- how each case runs: `execute` for scheduled / batch processes, `api-test` for listeners.
+
+`/unittest <flow> --run` then runs them on STG through the Boomi Platform API: it checks the
+deployment, executes the process or calls the endpoint, waits for the execution record,
+downloads the process log and checks AUDIT START / END (or ERROR). Results go to
+`TestCases/test-results.md`; nobody opens Test mode or Process Reporting.
 
 For API integrations it also writes `api.json`, plus positive / negative / edge test data, and
-builds a Postman v2.1 collection:
+builds a Postman v2.1 collection (optional; `api-test` runs the same data without Postman):
 `python scripts/export_postman.py --folder migration-output/<folder>/TestCases/<Interface>_API_<Verb>_<Resource>/`.
 
 `/document` writes the as-built TDD, mapping spec and migration report to `Documentations/`,
@@ -346,7 +367,8 @@ and optionally to Confluence.
 /debug OrderMgmt_CreateOrder --execution-id <id>
 ```
 
-`/debug` pulls the execution record and maps the failing shape back to its source construct
+`/debug` gets the execution record and the process log through the Platform API
+(`boomi_platform.py executions` and `logs`, no Process Reporting) and maps the failing shape back to its source construct
 through the blueprint. It applies the BOOMI_THINKING framework and logs the diagnosis to
 `logs/debug-log.md`.
 
@@ -363,31 +385,39 @@ failed fix attempt it stops and reports.
   become `Common_` subprocesses.
 - ESQL `SET` statements become Map lines. IF / Filter / RouteToLabel become Decision / Route,
   and THROW becomes an Exception.
-- A Compute node whose ESQL module is missing is a BLOCKER, so include all `.esql` files.
+- A Compute node whose ESQL module is missing becomes a placeholder process, so include all `.esql` files.
 - JavaCompute with external I/O is REVIEW: the Java code is ported as connector operations plus
   Groovy.
 
 **webMethods**
+- Put the whole project in one subfolder: the integration packages **and** the common / utility
+  / framework packages they call (an IS `packages` folder, a repository or package ZIPs all
+  work). All packages are read as one call graph; shared framework flows become `Common_`
+  subprocesses, and error / audit handler services are mapped to the handler slots.
 - One `MAIN_` per entry service. Single-use callee flows are folded in, so 20 called flows still
   give one process.
 - Adapter services become connector operations. Java services become Groovy (REVIEW).
   WmPublic built-ins become native map functions or shapes.
-- An entry service that no trigger or web-service descriptor references, and that isn't a startup
-  service, has an **unknown trigger** (BLOCKER). Say how it is started.
-- An INVOKE of a service in another package is a BLOCKER until you add that package or tell
+- Legacy REST folders (`_get`, `_post`, ...), REST / web-service descriptors and messaging
+  triggers give the trigger. Scheduled tasks aren't stored in packages: a startup service that
+  registers one with `pub.scheduler` is read; otherwise an entry service has an **unknown
+  trigger** and its `MAIN_` is built with no listener or schedule. Say how it is started.
+- An INVOKE of a service in another package is a placeholder process until you add that package or tell
   `/migration-plan` how the call is replaced (for example, by an existing Boomi process).
 
 **Celigo**
-- Export complete integrations, including scripts. A missing hook script is a BLOCKER.
+- Export complete integrations, including scripts. A missing hook script becomes a placeholder process.
 - A flow with no schedule, no webhook source and no preceding flow has an unknown trigger.
 - Lookups become map functions or a Cross Reference. Delta exports become `lastsuccessful` date
   parameters. `proceedOnFailure` becomes a per-document Try/Catch path.
 
 **TIBCO** (draft mapping)
-- A mapper with no input bindings in the export is a BLOCKER, so re-export with bindings.
+- A mapper with no input bindings in the export becomes a placeholder process, so re-export with bindings.
 - Checkpoints / XA need an agreed recovery design.
-- Call Process targets outside the project are BLOCKERS. Add the library project, or use
-  `MODIFY PLAN: <gap id> placeholder` to build the rest now.
+- Call Process targets outside the project become placeholder processes. Add the library
+  project to replace them with the real logic.
+- SAP, Salesforce and other adapter / plugin activities are looked up in the official SAP /
+  Salesforce / Boomi documentation before they count as missing.
 - Export the **whole** project:
   - BW 5: the Designer project folder in multi-file format (with `vcrepo.dat`,
     `defaultVars/`, shared resources and `.serviceagent` files);
@@ -401,14 +431,16 @@ failed fix attempt it stops and reports.
   Component.
 - WebSocket / SSE, ML inference, session state and OS calls are RED (BLOCKER until redesigned).
 - Request / response types missing from the repo, unnamed HTTP target systems, and logic in
-  external libraries are BLOCKERS.
+  external libraries are missing logic: placeholder processes, or a blocked integration when
+  that is most of it.
 - Health endpoints are usually dropped. Hard-coded secrets are reported by location (never
   echoed); rotate them.
 
 **TDD**
 - Start from `templates/tdd-input-template.md`, using `Integration:` / `Common:` headings,
   numbered process steps and a mapping table, or an Excel / CSV sheet named after the integration.
-- Ambiguous steps, missing triggers, systems, schemas or mapping rules are BLOCKERS.
+- Ambiguous steps, systems, schemas or mapping rules become placeholder processes (a blocked
+  integration when most of it is unclear); a missing trigger builds `MAIN_` without a listener.
 - Markdown and Word parse most reliably. PDF structure is reconstructed and flagged for
   verification.
 - `/document` produces the as-built TDD, including any deviations from the source TDD.

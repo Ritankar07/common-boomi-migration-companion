@@ -13,10 +13,15 @@ Verdicts per integration:
   FEASIBLE WITH CONDITIONS     buildable, with review items, connectors without a bundled
                                reference (verify in the connector catalogue / Marketplace),
                                or AMBER complexity
+  FEASIBLE WITH PLACEHOLDERS   buildable now; some logic is unknown and is built as placeholder
+                               processes that must be replaced before PROD
   FEASIBLE AFTER REDESIGN      a construct with no direct Boomi equivalent (transactions /
                                checkpoints) needs an agreed redesign first
-  BLOCKED - INFORMATION NEEDED core logic is unknown (readiness BLOCKER); feasibility can't be
-                               confirmed until it's supplied
+  PENDING DOCUMENTATION LOOKUP a gap about a well-known application is still to be looked up
+                               in official documentation
+  BLOCKED - MOST LOGIC UNKNOWN more of the logic is unknown than the C22 threshold allows; not built
+  BLOCKED - INFORMATION NEEDED blocked for another reason (nothing to put a placeholder in, or
+                               kept blocking by the architect)
   NOT FEASIBLE IN BOOMI AS-IS  a pattern Boomi does not support (streaming sockets, ML inference,
                                session state, OS calls ...): needs a different home or redesign
 
@@ -196,11 +201,15 @@ def assess(key: str, only: list[str] | None) -> dict:
                 mine.add(u)
                 todo += (comps.get(u) or {}).get("uses", [])
         my_gaps = [g for g in gaps if mine & set(g.get("components") or []) or not g.get("components")]
-        # A placeholder process (MODIFY PLAN override) lets the pipeline be built, but the logic is
-        # still missing: for feasibility it stays a blocker, named with its stand-in.
-        blockers = [g if g["severity"] == "BLOCKER" else
+        # A placeholder process lets the pipeline be built, but the logic is still missing: for
+        # feasibility it is listed as a blocker, named with its stand-in. A gap still waiting for
+        # its documentation lookup is listed too.
+        blockers = [g if g["severity"] in ("BLOCKER", "LOOKUP") else
                     {**g, "finding": f"{g['finding']} (built for now as placeholder process {g.get('placeholder_process')})"}
-                    for g in my_gaps if g["severity"] in ("BLOCKER", "PLACEHOLDER_PROCESS")]
+                    for g in my_gaps if g["severity"] in ("BLOCKER", "PLACEHOLDER_PROCESS", "LOOKUP")]
+        hard = [g for g in my_gaps if g["severity"] == "BLOCKER"]
+        lookups = [g for g in my_gaps if g["severity"] == "LOOKUP"]
+        stand_ins = [g for g in my_gaps if g["severity"] == "PLACEHOLDER_PROCESS"]
         reviews = [g for g in my_gaps if g["severity"] == "REVIEW"]
         for g in blockers:
             if g["category"] == "not-a-boomi-pattern":
@@ -213,10 +222,19 @@ def assess(key: str, only: list[str] | None) -> dict:
                                                                 if v.get("tier") == "amber")[:300])
         conditions = list(dict.fromkeys(conditions))   # one line per distinct condition
         conns = list({(x["endpoint"], x["direction"], x["protocol"]): x for x in conns}.values())
+        conditions += [f"look up {g['id']} in official {', '.join(g['lookup']['apps'])} / Boomi documentation" for g in lookups]
+        conditions += [f"replace placeholder process {g.get('placeholder_process')} ({g['id']}) before PROD" for g in stand_ins]
+        conditions = list(dict.fromkeys(conditions))
+        status_ = (comps.get(name) or {}).get("status", "")
         if notfeasible:
             verdict = "NOT FEASIBLE IN BOOMI AS-IS"
-        elif [g for g in blockers if g not in redesign]:
-            verdict = "BLOCKED - INFORMATION NEEDED"
+        elif status_ == "BLOCKED" and [g for g in hard if g not in redesign]:
+            verdict = "BLOCKED - MOST LOGIC UNKNOWN" if any("most of the logic" in g.get("blocked_reason", "") for g in hard) \
+                else "BLOCKED - INFORMATION NEEDED"
+        elif lookups:
+            verdict = "PENDING DOCUMENTATION LOOKUP"
+        elif [g for g in stand_ins if g["category"] != "transaction-redesign"]:
+            verdict = "FEASIBLE WITH PLACEHOLDERS"
         elif redesign:
             verdict = "FEASIBLE AFTER REDESIGN"
         elif conditions or tier != "green":

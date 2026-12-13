@@ -108,9 +108,14 @@ it gives a better solution (e.g. merge export + import hooks into Maps, replace 
 Boomi shapes or scripts), and state each redesign and why in the blueprint for architect
 review. Preserve business behavior.
 
-## Missing values → placeholders; missing logic → BLOCKER (no skeletons)
+## Missing values → placeholders; missing logic → placeholder process or BLOCKER (no skeletons)
 
 - **Placeholder** (built, tracked via `scripts/placeholder_registry.py`): connection credentials, endpoints, environment-specific settings.
-- **BLOCKER** (integration not built, gap reported for the architect): a JS hook whose script isn't exported, a flow step referencing a missing export/import, a lookup without data.
-  `build_readiness.py` classifies them. `/migration-plan` asks for the missing information.
+- **Missing logic** (gap reported for the architect): a JS hook whose script isn't exported, a flow step referencing a missing export/import, a lookup without data.
+  `build_readiness.py` classifies them. `/migration-plan` lists them; `MODIFY PLAN` supplies the information.
+  Each is built as a `PLACEHOLDER_<Subject>_<gap id>` **placeholder process** with a note in the
+  missing step's place, and the rest of the integration is built (C22). The integration is not
+  built only when most of its logic is unknown (above C22, default 50%) or there is nothing to
+  put a placeholder in. A gap about a well-known application (Salesforce, SAP, ServiceNow, ...)
+  is first looked up in the official vendor and Boomi documentation in `/analyze`.
   Nothing is ever generated as a skeleton, dummy process or stub. Never guess, never fabricate.

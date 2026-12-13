@@ -17,8 +17,8 @@ ERRORS (process must not be pushed):
   - unwired outbound path (toShape missing / "unset")
   - skeleton process: no business shapes (map / connector / decision / process call / ...)
   - "NOT IMPLEMENTED" / "TODO" / "<PLACEHOLDER_PROCESS_LOGIC>" text in the process
-  - role "placeholder" (PLACEHOLDER_<Subject>_<gap>): only accepted when the architect requested
-    it with MODIFY PLAN (readiness.json placeholder_processes); it must carry the
+  - role "placeholder" (PLACEHOLDER_<Subject>_<gap>): only accepted when it is listed in
+    readiness.json placeholder_processes (automatic under C22, or MODIFY PLAN); it must carry the
     [PLACEHOLDER-PROCESS] Notify and keep Try/Catch with a re-throw. Never a way around the
     no-skeleton rule for anything else.
   - unresolved {{component:...}} token is fine before push; a hard-coded secret is not
@@ -178,7 +178,7 @@ def check_xml(xml_text: str, role: str, hc: handler_config.HandlerConfig | None,
             errors.append("placeholder process without its [PLACEHOLDER-PROCESS] Notify — it must be unmistakable")
         if catch_paths and not {n for n in catch_paths if types[n] == "exception"}:
             errors.append("placeholder process catch path must re-throw (Exception shape) to the caller")
-        warnings.append("placeholder process (architect override): stands in for missing logic — replace before PROD")
+        warnings.append("placeholder process: stands in for missing logic — replace before PROD")
     elif role == "common":
         if catch_paths and not ({n for n in catch_paths if types[n] == "exception"} or set(slot("ERROR HANDLER")) & catch_paths):
             errors.append("Common_ subprocess catch path must re-throw (Exception shape) to the caller or call the ERROR HANDLER")
@@ -218,8 +218,8 @@ def check_file(flow_name: str, local_file: str, role: str, is_listener: bool = F
         import placeholder_process
         requested = {p["process"] for p in placeholder_process.for_folder(flow_name)}
         if path.stem not in requested:
-            errs.append(f"{path.stem} is not a placeholder process requested with MODIFY PLAN for this folder "
-                        f"(readiness.json placeholder_processes) — missing logic is otherwise a BLOCKER, never a stub")
+            errs.append(f"{path.stem} is not a placeholder process listed for this folder "
+                        f"(readiness.json placeholder_processes) — no other stub is ever built")
     return errs, warns
 
 

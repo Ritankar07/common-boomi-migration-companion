@@ -1,7 +1,9 @@
 """
-placeholder_process.py — builds the placeholder subprocesses an architect asked for with
-`MODIFY PLAN: <gap> placeholder [passthrough]`, so a pipeline with a BLOCKER can still be built
-end to end instead of being held back.
+placeholder_process.py — builds the placeholder subprocesses that stand in for missing logic,
+so an integration with a gap is still built end to end instead of being held back. They come
+from build_readiness.py: automatically for every logic gap while the integration's unknown
+logic is at most the C22 threshold, or because the architect asked
+(`MODIFY PLAN: <gap> placeholder [passthrough]`).
 
 A placeholder process is NOT a skeleton nobody asked for. It exists only for a gap listed in
 MigrationPlan/readiness.json -> placeholder_processes (build_readiness.py placeholder), and it is:
@@ -101,7 +103,8 @@ def render_process(p: dict, folder_id: str = "") -> str:
                f'<exMessage>{escape(name)}: {{1}}</exMessage><exParameters><parametervalue key="0" usesEncryption="false" valueType="track">'
                f'<trackparameter defaultValue="" propertyId="meta.base.catcherrorsmessage" propertyName="Base - Try/Catch Message"/>'
                f'</parametervalue></exParameters></exception></configuration><dragpoints/></shape>')
-    desc = (f"{TAG} Architect override of gap {gap} (MODIFY PLAN). Mode: {mode}. Stands in for: {finding}. "
+    how = "Architect override (MODIFY PLAN)" if p.get("auto") is False else "Built automatically for missing logic (C22)"
+    desc = (f"{TAG} {how}, gap {gap}. Mode: {mode}. Note: stands in for: {finding}. "
             f"Used by: {used_by}. Must be replaced before PROD.")
     return (
         '<?xml version="1.0" encoding="UTF-8"?>'
@@ -179,7 +182,7 @@ def main() -> int:
         if a.cmd == "list":
             items = for_folder(a.flow_name)
             if not items:
-                print("No placeholder processes (no MODIFY PLAN placeholder overrides).")
+                print("No placeholder processes (no missing logic to stand in for).")
             for p in items:
                 print(f"{p['process']}  [{p['mode']}]  gap {p['gap']}  -> {p['where']}"
                       f"{' (' + p['main'] + ')' if p.get('main') else ''}  used by {', '.join(p['components']) or 'project'}")

@@ -17,11 +17,12 @@ in `.github/sources/`.
 (`.github/boomi-production-standards.md`, §8 "Standard defaults"). Every decision taken on the
 architect's behalf is listed as a numbered **consideration** in the plan. The architect reviews
 the list and changes anything with **`MODIFY PLAN`** instead of answering questions one by one.
-Missing *logic* is still never invented: those integrations are listed as "Not built -
-information needed", and `MODIFY PLAN` supplies the information when the architect has it.
-When the architect wants the rest of the pipeline built now, `MODIFY PLAN: <G-id> placeholder`
-builds that integration around a named, tracked **placeholder process** in place of the missing
-logic (only on that explicit request, never by default).
+Missing *logic* is still never invented. A detail of a well-known application was looked up in
+official documentation during `/analyze`. What is still unknown is built as a named, tracked
+**placeholder process** with a note, and the rest of the integration is built (C22). An
+integration is "Not built" only when most of its logic is unknown (above C22, default 50%) or
+there is nothing to put a placeholder in. `MODIFY PLAN` supplies the information whenever the
+architect has it.
 
 ## Source guide (load first)
 Take the session's `source_type` (set by `/source-connect`; also the `source_type` in `.migration-staging/_inventory/session.json`, also the first line of `.migration-staging/_inventory/repo-inventory.md`), then load
@@ -45,7 +46,10 @@ Boomi developer's modular, production-grade design, not a mechanical translation
    python scripts/plan_considerations.py build --flow-name <plan-key>
    ```
    - `apply-defaults` gives every REVIEW item its standard handling and accepts it, and applies
-     project-wide gaps to all integrations. BLOCKERs stay BLOCKED: they are listed, not asked.
+     project-wide gaps to all integrations. Missing logic follows C22: placeholder processes,
+     or a blocked integration when most of it is unknown. Nothing is asked.
+   - If `build_readiness.py lookups` still lists a gap (a well-known application not yet
+     looked up), do the lookup now exactly as `/analyze` describes, before designing.
    - `handler_config.py auto` uses the project's error / audit handlers when `.env` configures
      them and they verify in Boomi, otherwise placeholder Notify slots, and says why. It writes
      `handlers.json`. Don't ask whether the project has handlers.
@@ -70,6 +74,11 @@ Boomi developer's modular, production-grade design, not a mechanical translation
      architect a consolidation table (Integration | Folded flows | Common subprocesses) and
      a Common-subprocess table (Subprocess | Used by). Adjust the grouping if a better
      Boomi design exists, and say so. If entry points look wrong, re-run with `--entry`.
+     `<pkg>` is the project folder: all packages are one call graph. Services listed in
+     `consolidation.handler_candidates` (the project's common error / audit framework) are
+     not rebuilt as `Common_` subprocesses: calls to them go to the handler slots (C03 / C04,
+     Process Route, or the `[PLACEHOLDER]` slot). `consolidation.schedules` gives the run
+     schedule of scheduled integrations for `/deploy`; `schedule_registrars` are not built.
      **Design from the real flow, shape by shape:**
      - Take each integration's `--outline` tree, with its inlined callees expanded in place,
        and translate it.
@@ -114,10 +123,10 @@ Boomi developer's modular, production-grade design, not a mechanical translation
      - **RED integrations** (WebSocket / SSE, ML, session state) are BLOCKED until a redesign
        is agreed.
    - **Blocked integrations are not designed.** List them in a "Not built — gaps" section
-     with their gap ids and what is needed. Never plan a skeleton, a dummy process or a stub
-     subprocess for missing logic on your own initiative. The one exception is a gap the
-     architect overrode with `MODIFY PLAN: <G-id> placeholder`: design that integration fully
-     and put a Process Call to its `PLACEHOLDER_<Subject>_<G-id>` process (named in
+     with their gap ids, their unknown-logic share and what is needed. Never plan a skeleton, a
+     dummy process or a stub subprocess of your own. For every gap built as a placeholder process
+     (automatic or requested), design the integration fully and put a Process Call to its
+     `PLACEHOLDER_<Subject>_<G-id>` process (named in
      `readiness.json` → `placeholder_processes`) at the missing step's position. In the
      coverage matrix the source items it stands in for get disposition `stand-in` with that
      process as `boomi_component` and the gap id as reason. Connection properties, credentials and environment values
@@ -202,18 +211,21 @@ Boomi developer's modular, production-grade design, not a mechanical translation
       NOT BUILT) | components;
    2. the **Considerations** (the content of `considerations.md`), so the architect sees every
       default in one place;
-   3. "Not built - information needed", if any, and "Built with a placeholder process", if any;
+   3. "Built with a placeholder process" (what each stands in for, the note, `fail` or
+      `passthrough`), the documentation lookups (found, with sources; not found), and "Not
+      built", if any, with each integration's unknown-logic share;
    4. the blueprints (or a link to each `blueprint-<MAIN_x>.md` when there are many).
    End with the options:
    ```
    APPROVE PLAN                       build everything marked BUILD
    MODIFY PLAN: <id> <change>; ...     change considerations (several in one message)
-   MODIFY PLAN: <G-id> <information>   supply the logic a not-built integration needs
-   MODIFY PLAN: <G-id> placeholder     build it now around a placeholder process (raises an error until replaced)
-   MODIFY PLAN: <G-id> placeholder passthrough    ... that passes documents through instead
-   MODIFY PLAN: all blockers placeholder          every open blocker that can take one
+   MODIFY PLAN: <G-id> <information>   supply the logic: replaces a placeholder process, or unblocks
+   MODIFY PLAN: <G-id> block           don't build a placeholder for this gap: keep its integration blocked
+   MODIFY PLAN: <G-id> placeholder passthrough    a placeholder that passes documents through instead of failing
+   MODIFY PLAN: C22 <percent>          block integrations above this share of unknown logic (now 50%)
+   MODIFY PLAN: all blockers placeholder          build the not-built integrations too, around placeholders
    ```
-   Show the placeholder lines only when there are not-built gaps.
+   Show the placeholder / block lines only when there are placeholder processes or not-built gaps.
 
 8. **Handle `MODIFY PLAN`** (repeat as often as the architect wants; never re-ask the rest):
    - Each `C..` change: `python scripts/plan_considerations.py set --flow-name <key> --id C09 --value "<change>" [--integration MAIN_x]`
@@ -226,17 +238,22 @@ Boomi developer's modular, production-grade design, not a mechanical translation
      A blocker resolved this way makes that integration buildable; design it now. If the gap
      had a placeholder process, the information replaces it: drop the placeholder from the
      blueprint and design the real step.
+   - **"G1a2b3c block"**: `plan_considerations.py set --id G1a2b3c --value block`. No placeholder
+     for that gap: its integration is not built; drop it from the blueprints.
+   - **"C22 70%"**: `plan_considerations.py set --id C22 --value 70%`. Integrations may change
+     between built and not built: redesign or drop their blueprints accordingly.
    - **"G1a2b3c placeholder"** (optionally `passthrough` or `fail`):
      `plan_considerations.py set --id G1a2b3c --value "placeholder [passthrough]"`.
      **"all blockers placeholder"**: `plan_considerations.py set --id BLOCKERS --value "placeholder [passthrough]"`.
-     The integration becomes buildable; design it now with the Process Call to the placeholder
-     process (see step 2). Say in one line, per gap, what the placeholder does: `fail` (default)
+     This forces placeholders on an integration that is blocked because most of its logic is
+     unknown, or switches a placeholder's mode. The integration becomes buildable; design it now
+     with the Process Call to the placeholder process (see step 2). Say in one line, per gap, what the placeholder does: `fail` (default)
      raises an error naming the gap, so each document reaching it fails through the standard
      error path; `passthrough` hands documents on unchanged, which is only for testing the rest
      of the flow. Also say that `/deploy` refuses PROD while a placeholder process remains.
      Gaps with no step to stand in for (missing source, unreachable flow) are refused by the
      script with the reason: relay it.
-   - **"G1a2b3c reset"**: `plan_considerations.py reset --id G1a2b3c` (back to not built).
+   - **"G1a2b3c reset"**: `plan_considerations.py reset --id G1a2b3c` (back to the C22 rule).
    - "G1a2b3c applies to MAIN_x": `plan_considerations.py scope --id G1a2b3c --integration MAIN_x`.
    - A free-text change that names no id ("use 5 retries for the nightly job", "don't build
      MAIN_X in this wave"): map it to the matching consideration or to the wave selection, say
@@ -264,9 +281,9 @@ Boomi developer's modular, production-grade design, not a mechanical translation
   auto`, which pulls the configured Process Route component(s). Blueprint generation is
   otherwise local.
 - `APPROVE PLAN` approves building the BUILDABLE components (REVIEW items carry their standard
-  handling), including those built around a placeholder process. Not-built ones stay listed
-  until `MODIFY PLAN` supplies what they need (or asks for a placeholder) — now or in a later
-  `/migration-plan`.
+  handling), including those built around placeholder processes. Not-built ones stay listed
+  until `MODIFY PLAN` supplies what they need (or forces placeholders) — now or in a later
+  `/migration-plan`. `APPROVE PLAN` is not possible while a documentation lookup is pending.
 - `/migrate` builds from the effective considerations
   (`plan_considerations.py effective --id <C..> --integration <MAIN_x>`), so a `MODIFY PLAN`
   change is always honoured.

@@ -13,11 +13,16 @@ Considerations come from:
   G<id>    gaps from readiness.json:
              REVIEW gaps      -> the standard handling applied (DEFAULT_HANDLING)
              project-wide gap -> applied to all integrations (narrow with `scope`)
-             BLOCKER          -> "Not built: needs ..." (missing logic is never defaulted;
-                                 supply it with `set --id G<id> --value "..."`, or build the
-                                 rest of the pipeline now with `--value placeholder`)
-             PLACEHOLDER_PROCESS -> blocker overridden by the architect: built around a named
-                                 placeholder subprocess (replace it before PROD)
+             LOOKUP           -> about a well-known application: looked up in official
+                                 documentation first (the plan can't be approved while one is pending)
+             PLACEHOLDER_PROCESS -> missing logic built as a named placeholder subprocess with a
+                                 note, automatically (unknown logic at most C22) or by the
+                                 architect; replace it before PROD. `--value block` keeps it blocking.
+             BLOCKER          -> "Not built": most of the integration's logic is unknown (above
+                                 C22), nothing to put a placeholder in, or kept blocking. Supply
+                                 it with `set --id G<id> --value "..."`, or force a placeholder
+                                 with `--value placeholder`.
+  C22      unknown-logic threshold (default 50%): `set --id C22 --value 70%`
 
 Usage:
   python scripts/plan_considerations.py build  --flow-name N
@@ -29,6 +34,8 @@ Usage:
   python scripts/plan_considerations.py set    --flow-name N --id G1a2b3c --value placeholder              # placeholder process, raises an error
   python scripts/plan_considerations.py set    --flow-name N --id G1a2b3c --value "placeholder passthrough"  # placeholder process, passes documents through
   python scripts/plan_considerations.py set    --flow-name N --id BLOCKERS --value placeholder             # every open blocker that can take one
+  python scripts/plan_considerations.py set    --flow-name N --id G1a2b3c --value block                    # no placeholder: keep it blocking
+  python scripts/plan_considerations.py set    --flow-name N --id C22 --value 70%                          # block above 70% unknown logic
   python scripts/plan_considerations.py reset  --flow-name N --id C09
   python scripts/plan_considerations.py reset  --flow-name N --id G1a2b3c      # undo a gap's resolution / placeholder
   python scripts/plan_considerations.py effective --flow-name N --id C09 --integration MAIN_X
@@ -213,12 +220,21 @@ def build(flow: str) -> dict:
             "The trigger type could not be classified, so the event / listener defaults (C07, C11) apply.",
             "Safe default (no message loss, duplicates checked)")
 
+    pct = int(round(float(readiness.get("unknown_threshold", br.DEFAULT_UNKNOWN_THRESHOLD)) * 100))
+    add("C22", "Missing logic", ["all"],
+        f"Missing logic does not stop the build: each gap is built as a named placeholder process with a note, and the "
+        f"rest of the integration is built. An integration is not built only when more than {pct}% of its logic is "
+        "unknown, or when there is nothing to put a placeholder in. Gaps about well-known applications are looked up "
+        "in official vendor and Boomi documentation first.",
+        "Production standard §1", kind="config",
+        change=f"MODIFY PLAN: C22 <percent>  (now {pct}%)  ·  MODIFY PLAN: <gap> block  keeps one gap blocking")
+
     n_ph = sum(1 for g in readiness.get("gaps", []) if g["severity"] == "PLACEHOLDER")
     if n_ph:
         add("C21", "Unknown values", ["all"],
             f"{n_ph} connection / credential / environment finding(s) become <PLACEHOLDER_*> values, listed in the "
-            "placeholder plan and set later through environment extensions.",
-            "Production standard §1", kind="config", change="Set the real values in Boomi environment extensions after deployment")
+            "placeholder plan and set later as environment extensions through the Platform API.",
+            "Production standard §1", kind="config", change="Set the real values with boomi_platform.py extensions apply in /deploy (no UI step)")
 
     for g in readiness.get("gaps", []):
         scope = g.get("components") or ["project"]
@@ -227,29 +243,46 @@ def build(flow: str) -> dict:
                 g.get("resolution") or g.get("default_handling") or br.DEFAULT_HANDLING["unclassified"],
                 "Architect (MODIFY PLAN)" if g.get("resolution") else "Standard handling: " + g["finding"],
                 kind="review", change=f'MODIFY PLAN: {g["id"]} <how it should be handled>')
+        elif g["severity"] == "LOOKUP":
+            lk = g["lookup"]
+            add(g["id"], f"Look up first ({', '.join(lk['apps'])})", scope,
+                f"Before this can count as a blocker, look it up: {g['finding']}",
+                "Well-known application: local Boomi references, then official vendor / Boomi documentation", kind="lookup",
+                change=f'build_readiness.py lookup --gap {g["id"]} --found "<details>" --source <official URL>  or  '
+                       f'--not-found --searched "<queries>"  (done by Copilot in /analyze; you can also MODIFY PLAN: {g["id"]} <the information>)')
         elif g["severity"] == "BLOCKER":
-            add(g["id"], "NOT BUILT - information needed", scope,
-                f"Needed: {g['finding']}" + (" (project-wide: applied to all integrations; narrow it with scope)"
-                                             if g.get("scope", "").startswith("project") else ""),
-                "Missing logic is never defaulted or stubbed", kind="blocker",
+            add(g["id"], "NOT BUILT - " + ("most of the logic is unknown" if "most of the logic" in g.get("blocked_reason", "")
+                                           else "information needed"), scope,
+                f"Needed: {g['finding']}" + (f" — {g['blocked_reason']}" if g.get("blocked_reason") else "")
+                + (" (project-wide: applied to all integrations; narrow it with scope)"
+                   if g.get("scope", "").startswith("project") else ""),
+                "Missing logic is never guessed (C22)", kind="blocker",
                 change=f'MODIFY PLAN: {g["id"]} <the missing information>'
                        + (f'  or  MODIFY PLAN: {g["id"]} placeholder' if g["category"] not in br.NO_PLACEHOLDER
                           else f"  ({br.NO_PLACEHOLDER[g['category']]})")
                        + (f'  or  MODIFY PLAN: {g["id"]} applies to MAIN_x' if g.get("scope", "").startswith("project") else ""))
         elif g["severity"] == "PLACEHOLDER_PROCESS":
-            add(g["id"], "Built with a placeholder process", scope,
+            auto = g.get("placeholder_auto")
+            lk = g.get("lookup") or {}
+            note = (f" Looked up in official documentation, not found ({lk.get('searched', '')})."
+                    if lk.get("status") == "not-found" else "")
+            add(g["id"], "Built with a placeholder process" + (" (automatic)" if auto else ""), scope,
                 f"{g['placeholder_process']} stands in for: {g['finding']} — "
                 + ("raises an error (fails the document through the standard error path) until replaced."
-                   if g.get("placeholder_mode") == "fail" else "passes documents through unchanged until replaced."),
-                "Architect override (MODIFY PLAN); /deploy refuses PROD until it is replaced", kind="placeholder",
+                   if g.get("placeholder_mode") == "fail" else "passes documents through unchanged until replaced.") + note,
+                ("C22: missing logic is built as a placeholder" if auto else "Architect override (MODIFY PLAN)")
+                + "; /deploy refuses PROD until it is replaced", kind="placeholder",
                 change=f'MODIFY PLAN: {g["id"]} <the missing information>  (replaces the placeholder)  or  '
                        f'MODIFY PLAN: {g["id"]} placeholder {"passthrough" if g.get("placeholder_mode") == "fail" else "fail"}  or  '
-                       f'MODIFY PLAN: {g["id"]} reset')
+                       f'MODIFY PLAN: {g["id"]} block' + ("" if auto else f'  or  MODIFY PLAN: {g["id"]} reset'))
         elif g["severity"] == "RESOLVED":
-            add(g["id"], "Resolved gap", scope, f"Resolved: {g.get('resolution', '')}", "Architect (MODIFY PLAN)",
+            from_docs = (g.get("lookup") or {}).get("status") == "found" and g["id"] not in readiness.get("resolutions", {})
+            add(g["id"], "Resolved gap" + (" (from official documentation)" if from_docs else ""), scope,
+                f"Resolved: {g.get('resolution', '')}",
+                "Official documentation: " + ", ".join(g["lookup"].get("sources", [])) if from_docs else "Architect (MODIFY PLAN)",
                 kind="resolved", change=f'MODIFY PLAN: {g["id"]} <corrected information>')
 
-    order = {"config": 0, "standard": 0, "review": 1, "blocker": 2, "placeholder": 3, "resolved": 4}
+    order = {"config": 0, "standard": 0, "review": 1, "lookup": 2, "blocker": 3, "placeholder": 4, "resolved": 5}
     items.sort(key=lambda i: (order[i["kind"]], i["id"]))
     out = {"flow_name": flow, "integrations": {n: CLASS_LABEL[c] for n, c in sorted(ints.items())},
            "blocked": readiness.get("blocked", []), "items": items, "overrides": overrides}
@@ -268,8 +301,9 @@ def render_md(d: dict) -> str:
         lines.append(f"| {n}{' (BLOCKED)' if n in d['blocked'] else ''} | {c} |")
     sections = [("Design decisions (standard defaults)", ("standard", "config")),
                 ("Review items (standard handling applied)", ("review",)),
-                ("Not built - information needed", ("blocker",)),
-                ("Built with a placeholder process (architect override)", ("placeholder",)),
+                ("Look up first - well-known applications (APPROVE PLAN waits for these)", ("lookup",)),
+                ("Not built - most of the logic unknown, or information needed", ("blocker",)),
+                ("Built with a placeholder process", ("placeholder",)),
                 ("Resolved", ("resolved",))]
     for title, kinds in sections:
         rows = [i for i in d["items"] if i["kind"] in kinds]
@@ -315,6 +349,8 @@ def set_value(flow: str, cid: str, value: str, ints: list[str] | None) -> dict:
     if cid.startswith("G"):
         if ph:
             br.placeholder(flow, cid, "passthrough" if ph.group(1) and "pass" in ph.group(1) else "fail")
+        elif value.lower() in ("block", "keep blocked", "keep-blocked", "blocker"):
+            br.keep_blocked(flow, cid)
         elif value.lower() in ("reset", "clear", "undo"):
             br.clear(flow, cid)
         else:
@@ -328,6 +364,13 @@ def set_value(flow: str, cid: str, value: str, ints: list[str] | None) -> dict:
             ol.save_session(folder_prefix=value)
         else:
             raise ValueError("C01 takes a short name (2-24 letters/digits, e.g. OrderMgmt) or 'standalone'")
+        return build(flow)
+    if cid == "C22":
+        m = re.fullmatch(r"(\d{1,3}(?:\.\d+)?)\s*%?", value)
+        if not m:
+            raise ValueError("C22 takes a percentage, e.g. 70%")
+        br.set_threshold(flow, float(m.group(1)))
+        br.apply_defaults(flow)
         return build(flow)
     if cid in ("C03", "C04"):
         raise ValueError(f"{cid} comes from the handler settings: write the Process Route ID, route key(s) and "
@@ -344,6 +387,10 @@ def set_value(flow: str, cid: str, value: str, ints: list[str] | None) -> dict:
 def reset(flow: str, cid: str) -> dict:
     if cid.startswith("G"):
         br.clear(flow, cid)
+        br.apply_defaults(flow)
+        return build(flow)
+    if cid == "C22":
+        br.set_threshold(flow, br.DEFAULT_UNKNOWN_THRESHOLD * 100)
         br.apply_defaults(flow)
         return build(flow)
     d = _load_json(plan_file(flow, "considerations.json"))
@@ -383,9 +430,10 @@ def main() -> int:
     except (KeyError, ValueError, FileNotFoundError) as ex:
         print(f"ERROR: {ex}", file=sys.stderr)
         return 1
-    counts = {k: sum(1 for i in d["items"] if i["kind"] == k) for k in ("standard", "config", "review", "blocker", "placeholder")}
+    counts = {k: sum(1 for i in d["items"] if i["kind"] == k) for k in ("standard", "config", "review", "lookup", "blocker", "placeholder")}
     print(f"Considerations: {counts['standard'] + counts['config']} design decisions, {counts['review']} review items "
-          f"handled by default, {counts['blocker']} not-built gap(s), {counts['placeholder']} placeholder process(es).")
+          f"handled by default, {counts['lookup']} documentation lookup(s) pending, {counts['blocker']} not-built gap(s), "
+          f"{counts['placeholder']} placeholder process(es).")
     print(f"Written: {plan_file(a.flow_name, 'considerations.md')}")
     return 0
 

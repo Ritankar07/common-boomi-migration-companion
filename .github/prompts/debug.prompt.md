@@ -14,8 +14,14 @@ decision — source-agnostic.
 
 ## Steps
 
-1. Invoke `scripts/boomi_logs.py --component <id> [--execution-id <id>]` to fetch the
-   execution record and document-level logs.
+1. Get the evidence from the Boomi Platform API (never the Boomi UI or Process Reporting):
+   - no execution id given: `python scripts/boomi_platform.py executions --flow-name <f>
+     --process <MAIN_x> --status ERROR --limit 5` and take the newest;
+   - then `python scripts/boomi_platform.py logs --execution-id <id> --flow-name <f>`: the
+     process log (ProcessLog), saved to `migration-output/<folder>/logs/`. A parent's log holds
+     its subprocesses' output and errors; subprocesses have no execution record of their own.
+   - For a listener, the execution comes from the same query; `api-test` reproduces a call.
+   `scripts/boomi_logs.py` still returns the raw execution record if needed.
 2. Locate the failing shape and cross-reference it against
    `migration-output/<folder>/MigrationPlan/blueprint-<MAIN_name>.md` to identify which source
    construct it originated from (IIB node/ESQL/JavaCompute; webMethods FLOW step/Java
@@ -35,3 +41,5 @@ decision — source-agnostic.
 ## Notes
 - Never re-push or re-deploy automatically from this command — hand back to `/migrate`,
   `/mapping`, or `/push` for the actual fix.
+- After a fix is deployed to STG, re-run the failing case with `boomi_platform.py execute` /
+  `api-test` (as `/unittest --run` does) and confirm it in the log.

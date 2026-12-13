@@ -64,7 +64,10 @@ required.
 2. **Parses it thoroughly.** Flow structure in execution order, field-level mappings,
    connections, contracts, triggers, and the shared logic between integrations.
 3. **Finds every gap before anything is built,** and classifies it:
-   - **BLOCKER:** core logic unknown;
+   - **LOOKUP:** a detail of a well-known application (Salesforce, SAP, ...), looked up in the
+     official vendor and Boomi documentation before it can count as missing;
+   - **missing logic:** built as a placeholder process with a note, unless most of the
+     integration is unknown (then **BLOCKED**);
    - **PLACEHOLDER:** a connection or environment value;
    - **REVIEW:** needs architect sign-off.
 4. **Applies industry-standard defaults instead of asking.** Retries, timeouts, error
@@ -88,7 +91,7 @@ required.
 | Source | Folder | Connect | Input |
 |---|---|---|---|
 | IBM IIB / ACE | `iib-source/<app>/` | `/source-connect` → 1 | `.msgflow`, `.subflow`, `.esql`, JavaCompute `.java`, DFDL / XSD |
-| IBM webMethods | `webmethods-source/<package>/` | `/source-connect` → 2 | `manifest.v3`, `ns/**/node.ndf`, `flow.xml`, `java.frag`, adapter services, document types, triggers |
+| IBM webMethods | `webmethods-source/<project>/` (one or more packages, an IS `packages` folder, a repository or package ZIPs) | `/source-connect` → 2 | `manifest.v3`, `ns/**/node.ndf`, `flow.xml`, `java.frag` + `code/source`, adapter services, document types, triggers, REST resources, and the common / utility packages the integrations call |
 | Celigo integrator.io | `celigo-source/<integration>/` | `/source-connect` → 3 | `integration.json`, `flows/`, `exports/`, `imports/`, `connections/`, `scripts/` (Flow Builder and legacy flows) |
 | TIBCO BusinessWorks 5.x / 6.x | `tibco-source/<project>/` | `/source-connect` → 4 | `*.process` (BW5), `*.bwp` (BW6), `*.substvar`, shared resources, XSD / WSDL |
 | Technical Design Document | `tdd-source/<project>/` | `/source-connect` → 5 | `.md`, `.docx`, `.pdf`, plus `.xlsx` / `.csv` data-mapping sheets (template: `templates/tdd-input-template.md`) |
@@ -128,11 +131,12 @@ The authoritative mapping specification for IIB, webMethods and Celigo is
 ## Design principles
 
 - **Don't guess.** Unknown values become tracked `<PLACEHOLDER_*>` literals. Unknown **logic**
-  becomes a reported BLOCKER and is never invented.
-- **No skeleton processes.** If an integration's core logic is unknown, it is not built. The
-  gaps are reported instead of producing a stub, a dummy process or a "TODO" shape. The only
-  exception is a placeholder process the architect asks for with `MODIFY PLAN: <gap> placeholder`:
-  named, tracked, failing loudly by default, and refused for PROD.
+  is never invented: what a well-known application publishes is looked up in its official
+  documentation, and what stays unknown is a named, tracked placeholder process.
+- **Build what can be built.** An integration with a few logic gaps is built, each gap a
+  `PLACEHOLDER_` process with a note (failing loudly by default, refused for PROD). Only an
+  integration whose logic is mostly unknown (above C22, default 50%) is not built. No unnamed
+  stubs, dummy processes or "TODO" shapes.
 - **Redesign for Boomi.** Every source step must be accounted for. How it is built follows
   Boomi best practice, and every redesign is stated in the blueprint.
 - **One `MAIN_` process per integration.** It holds all of that integration's logic and
@@ -165,9 +169,9 @@ The authoritative mapping specification for IIB, webMethods and Celigo is
 | 4. Plan | `/migration-plan` | Standard defaults applied (no questions), the considerations list, the blueprint for each interface and a passing coverage check. Change anything with **`MODIFY PLAN`**. Gate: **`APPROVE PLAN`** |
 | 5. Migrate | `/migrate` | Step 0 creates the output folders. Components are generated, quality-gated and pushed in dependency order, then validated automatically |
 | 6. Re-push | `/push` | Choice-driven re-push of pending, new, changed or single components |
-| 7. Deploy | `/deploy` | STG, then PROD. Checks that the handler Process Route is deployed and that no placeholder credentials remain; refuses PROD while a placeholder process remains |
+| 7. Deploy | `/deploy` | STG, then PROD. Checks by API that the handler Process Route is deployed and that no placeholder credentials remain; sets environment extensions and schedules through the Platform API; refuses PROD while a placeholder process remains |
 | 7a. API management | `/boomi-apim` | APIM plan with defaults (`MODIFY APIM`, `APPROVE APIM`): gateway plan, authentication, consumers and keys; or an API Control Plane product, or Cloud API Management service |
-| 8. Test & document | `/unittest`, `/document` | Test cases, API test data, Postman collections, and the TDD / mapping spec / migration report (Markdown or Confluence) |
+| 8. Test & document | `/unittest`, `/document` | Test cases and API test data run on STG through the Platform API (execution, process log, audit checks), and the TDD / mapping spec / migration report (Markdown or Confluence) |
 
 ```
 /source-connect | /repo-connect → /analyze [→ /as-is-doc] [→ /feasibility-study] → /select-flows (YES MIGRATE)
@@ -195,11 +199,11 @@ its arguments (e.g. `/deploy OrderMgmt_CreateOrder --env stg`).
 | `/mapping` | Build or fix one Boomi Map from the source mappings |
 | `/push` | Explicit, choice-driven push |
 | `/pull-component` | Pull an existing AtomSphere component to modify it |
-| `/deploy` | Package and deploy to STG / PROD |
+| `/deploy` | Package and deploy to STG / PROD; verify, set extensions and schedules through the Platform API |
 | `/boomi-apim` | API management for deployed APIs: Boomi API Gateway (plans, authentication, applications, keys), API Control Plane (products, subscriptions) or Cloud API Management. `MODIFY APIM` / `APPROVE APIM` |
-| `/unittest` | Test cases, Boomi Test mode checklist, API test data and Postman export |
+| `/unittest` | Test cases and API test data; with `--run`, runs them on STG through the Boomi Platform API and checks the process logs. Postman export optional |
 | `/document` | As-built TDD, mapping spec and migration report → Markdown or Confluence |
-| `/debug` | Fetch execution logs and map the failure back to the source construct |
+| `/debug` | Fetch execution records and process logs through the Platform API and map the failure back to the source construct |
 | `/marketplace` | Search Boomi Marketplace before hand-building a connector |
 | `/sync-references` | Refresh `references/` from `OfficialBoomi/bc-integration` and `bc-apim` (zip files or download) |
 | `/tidy` | Clean up stale working files (with confirmation) |
@@ -211,7 +215,7 @@ Every parser has a CLI with `--json` (the IR) and `--outline` (a readable step t
 | Source | Command | Highlights |
 |---|---|---|
 | IIB / ACE | `python scripts/iib_ir_adapter.py <app> --outline` | **Whole application.** Flows in execution order along wired terminals (out / failure / catch / true / false / label), with node settings. Subflows are folded in or become `Common_`. ESQL `SET` statements become field mappings (REFERENCE aliases and `FOR` loops resolved), along with conditions, database operations, PROPAGATE, THROW and EXTERNAL properties. JavaCompute is classified. |
-| webMethods | `python scripts/webmethods_parser.py <pkg> --outline` | Every node classified (flow, Java, adapter, connection, document type, trigger, web-service descriptor). FLOW tree with BRANCH / LOOP / REPEAT / SEQUENCE / EXIT detail. MAPCOPY / MAPSET / transformers become field mappings. Adapter and Java services are leaf operations. WmPublic built-ins get their native Boomi equivalent. Triggers become listener entry points. Names are readable. |
+| webMethods | `python scripts/webmethods_parser.py <folder> --outline` | Every package in the folder (packages folder, repository, package / ABE ZIPs) in one call graph; common / utility packages and folders are library code (`Common_` when shared, never an entry). `manifest.v3` read as XML (startup, `requires`). Every node classified (flow, Java, adapter, connection, document type, trigger, web-service / REST descriptor, REST folder, notification). FLOW tree with BRANCH / LOOP / REPEAT / SEQUENCE / TRY / CATCH / FINALLY / EXIT detail. MAPCOPY / MAPSET / transformers become field mappings; global variables become placeholders. Java services linked to their `code/source` class. Triggers, REST folders, descriptors and startup-registered schedules become entry points. |
 | Celigo | `python scripts/celigo_parser.py <dir> --outline` | Flow Builder `pageGenerators` / `pageProcessors` / routers and branch filters / response mapping / `_runNextFlowIds` chaining. Mappings (fields, lists, v2, constants, lookups). Hooks are resolved to their scripts. Shared exports and imports are reported. |
 | TIBCO BW5 / BW6 | `python scripts/tibco_parser.py <project> --outline` | Call graph across processes. Transition order with XPath / otherwise / error paths. Mapper input bindings (`value-of`, `for-each`, `if`) become field mappings. Activity config such as SQL, destinations and URLs (never credentials). |
 | Microservice | `python scripts/microservice_parser.py <dir> --outline` | Endpoints, scheduled jobs and listeners, and the code each reaches (two levels). Outbound I/O, decisions and loops, `@Transactional`. DTO fields, MapStruct / AutoMapper / setter mappings, `@ControllerAdvice` / `HTTPException` status mapping. OpenAPI specs. Config keys only, never values. Per-endpoint score. |
@@ -224,20 +228,22 @@ Every parser has a CLI with `--json` (the IR) and `--outline` (a readable step t
 
 | Severity | Meaning | Result |
 |---|---|---|
-| **BLOCKER** | Core logic unknown: trigger, source/target system, data contract, a step's behaviour, mapping rules, a called service / subflow / module / script that isn't there, RED patterns | The integration is **not built**. It is listed with what the architect must supply |
+| **LOOKUP** | A gap that names a well-known application (`scripts/known_apps.py`: Salesforce, SAP, SuccessFactors, ServiceNow, Workday, NetSuite, Dynamics 365, AWS, Azure, Kafka, IBM MQ, NATS and more) | Looked up in `/analyze`: local Boomi references, then the vendor's and Boomi's official documentation on the web. Found → resolved, with the source. Not found → missing logic. `APPROVE PLAN` waits until none is pending |
+| **PLACEHOLDER_PROCESS** | Missing logic: source/target system, data contract, a step's behaviour, mapping rules, a called service / subflow / module / script that isn't there | **Built automatically** as a `PLACEHOLDER_<Subject>_<gap id>` subprocess in the missing step's place, with a note; the rest of the integration is built. It raises an error until replaced (a checkpoint's passes documents through). `/deploy` refuses PROD while one remains |
+| **BLOCKER** | Most of an integration's logic is unknown (above C22, default 50% of its steps), nothing to put a placeholder in (no source, unreachable flow, no business logic found), RED patterns, or a gap the architect kept blocking | The integration is **not built**. It is listed with what the architect must supply |
 | **PLACEHOLDER** | Connection properties, credentials, endpoints, environment / process-property values | Built with `<PLACEHOLDER_*>` values and tracked in the validation report |
 | **REVIEW** | Custom code that is present and will be translated, built-ins, Common_ candidates, health endpoints, PDF-reconstructed text | Built with the standard handling for its category, listed as a consideration (change it with `MODIFY PLAN`) |
 | **INFO** | Defaults applied (e.g. standard error handling) | Informational |
-| **PLACEHOLDER_PROCESS** | A BLOCKER the architect overrode with `MODIFY PLAN: <gap id> placeholder` | The integration **is built**, with a `PLACEHOLDER_<Subject>_<gap id>` subprocess in the missing step's place. It raises an error until replaced (or passes documents through with `placeholder passthrough`). `/deploy` refuses PROD while one remains |
 
 A BLOCKED `Common_` blocks every integration that uses it. Project-wide gaps apply to all
-integrations unless `MODIFY PLAN: <gap id> applies to MAIN_x` narrows them. Blockers are not
+integrations unless `MODIFY PLAN: <gap id> applies to MAIN_x` narrows them. Gaps are not
 asked one by one: the plan lists each with what it needs, and
-`MODIFY PLAN: <gap id> <information>` supplies it. They are never defaulted.
+`MODIFY PLAN: <gap id> <information>` supplies it. Missing logic is never defaulted.
 
-To build the rest of a pipeline before a blocker's logic is known, write
-`MODIFY PLAN: <gap id> placeholder` (or `MODIFY PLAN: all blockers placeholder`). The placeholder
-process is:
+Change the rule with `MODIFY PLAN`: `<gap id> block` keeps one gap blocking (no placeholder),
+`C22 70%` changes the threshold, and `<gap id> placeholder` (or `all blockers placeholder`)
+forces placeholders on an integration that is blocked because most of it is unknown. A
+placeholder process is:
 - named and labelled `[PLACEHOLDER-PROCESS]`;
 - tracked in the gap report and the validation report;
 - wired into the caller, so replacing it later changes only that subprocess.
@@ -413,12 +419,33 @@ requirements.txt                   Python packages (installed into .venv by /set
 | Connect & layout | `repo_connect.py`, `output_layout.py` (session, project short name, plan key, Step 0), `scaffold.py` (manual folder creation) |
 | Gaps, defaults & coverage | `build_readiness.py` (incl. `apply-defaults`, `attribute`), `plan_considerations.py`, `coverage_verifier.py` |
 | Handlers & quality | `handler_config.py`, `process_quality.py` |
-| Build & push | `component_registry.py`, `placeholder_registry.py`, `placeholder_process.py` (placeholder processes requested with `MODIFY PLAN`), `dependency_resolver.py` (incl. cross-folder dependencies and the quality gate), `boomi_push.py`, `boomi_pull.py` |
-| Validate & operate | `migration_validator.py`, `boomi_deploy.py`, `boomi_undeploy.py`, `boomi_logs.py`, `boomi_folder.py`, `boomi_branch.py`, `boomi_marketplace.py`, `boomi_env_check.py` |
+| Build & push | `component_registry.py`, `placeholder_registry.py`, `placeholder_process.py` (placeholder processes for missing logic), `known_apps.py` (well-known applications and their official documentation), `dependency_resolver.py` (incl. cross-folder dependencies and the quality gate), `boomi_push.py`, `boomi_pull.py` |
+| Validate & operate | `migration_validator.py`, `boomi_deploy.py`, `boomi_undeploy.py`, `boomi_platform.py`, `boomi_logs.py`, `boomi_folder.py`, `boomi_branch.py`, `boomi_marketplace.py`, `boomi_env_check.py` |
 | Analysis outputs | `asis_doc.py` (`/as-is-doc`, Mermaid + draw.io), `feasibility_report.py` (`/feasibility-study`) |
 | API management | `apim.py` (`/boomi-apim`: gateway, acp, cam, plus design / openapi / apply) |
 | References | `sync_references.py` (`/sync-references`) |
 | Test & document | `export_postman.py`, `confluence_push.py` |
+
+### Boomi Platform API operations (no Boomi UI steps)
+
+`boomi_platform.py` does through the AtomSphere Platform API what would otherwise mean opening
+the Boomi UI:
+
+| Instead of | Command | API |
+|---|---|---|
+| Test mode | `execute --flow-name <f> --process <MAIN_x> --logs --expect "AUDIT START"` | ExecutionRequest, ExecutionRecord/async, ProcessLog |
+| Running Postman by hand | `api-test --folder <TestCases/...> --env stg` | Shared web server call, then ExecutionRecord |
+| Process Reporting | `executions --flow-name <f> --process <MAIN_x> --status ERROR`, `logs --execution-id <id>` | ExecutionRecord query, ProcessLog |
+| Checking Deployed Processes | `deployments --flow-name <f> --component <name> --env stg` | DeployedPackage query |
+| Runtime Management | `atoms --env stg` | EnvironmentAtomAttachment, Atom |
+| Environment Extensions dialog | `extensions template` / `apply` / `get` | EnvironmentExtensions |
+| Scheduling dialog | `schedule get` / `set` / `off` | ProcessSchedules, ProcessScheduleStatus |
+
+Tests and executions run on STG only; extension and schedule changes are dry runs until
+`--apply`, and PROD also needs `--confirm-prod`. Secret extension values are read from `.env`
+keys at call time and never printed. A few things have no Boomi API and remain short UI steps,
+listed where they come up: API Gateway policies, creating an Authentication Source, detaching
+a plan, uploading certificates and the OAuth 2.0 grant.
 
 ## Official Boomi Companion material
 

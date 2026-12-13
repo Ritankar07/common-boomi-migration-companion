@@ -40,7 +40,13 @@ construct → Boomi tables and scoring. Never apply another platform's guide.
      reference, or AMBER complexity.
    - **FEASIBLE AFTER REDESIGN**: e.g. checkpoint/restart or distributed (XA) transactions;
      Boomi has neither.
-   - **BLOCKED - INFORMATION NEEDED**: core logic unknown; feasibility can't be confirmed yet.
+   - **FEASIBLE WITH PLACEHOLDERS**: buildable now; some logic is unknown and is built as
+     placeholder processes (with notes) that must be replaced before PROD.
+   - **PENDING DOCUMENTATION LOOKUP**: a gap about a well-known application hasn't been looked
+     up in official documentation yet: do it (as `/analyze` describes), then rerun.
+   - **BLOCKED - MOST LOGIC UNKNOWN**: more of the logic is unknown than C22 allows; not built.
+   - **BLOCKED - INFORMATION NEEDED**: blocked for another reason (nothing to put a placeholder
+     in, or kept blocking by the architect).
    - **NOT FEASIBLE IN BOOMI AS-IS**: a pattern Boomi doesn't support (streaming sockets, ML
      inference, session state, OS calls).
 
@@ -73,7 +79,7 @@ construct → Boomi tables and scoring. Never apply another platform's guide.
    classification, connector findings, redesign proposals (what changes in Boomi and why), and
    any change to the effort size.
    - **Changing a verdict:** never move one to a more favourable verdict without a reference or
-     source evidence. A BLOCKED integration stays BLOCKED until its information is supplied.
+     source evidence. A BLOCKED integration stays BLOCKED until its information is supplied (or C22 changes).
    - **Summary at the top:** counts per verdict, the top blockers across the selection, and the
      recommended order to migrate (FEASIBLE first, then WITH CONDITIONS, redesign items last).
 

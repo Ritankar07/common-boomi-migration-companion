@@ -5,27 +5,36 @@ senior Boomi developer designs for production. **It is not a skeleton and not a 
 translation.** Copilot applies this file in `/migration-plan` (the design) and `/migrate` (the
 build). `scripts/process_quality.py` enforces the mechanical parts before anything is pushed.
 
-## 1. Build only what is fully known
+## 1. Build what is known; never guess what isn't
 
 | Unknown | Outcome |
 |---|---|
-| Connection properties, credentials, endpoints, hosts, queue/topic names, environment values, process-property values | **Built.** Value is `<PLACEHOLDER_*>` (via `placeholder_registry.record`), set later by environment extensions. |
-| Trigger, source/target system, input/output data contract, the business logic of any step, a called service that isn't available, mapping rules | **Not built.** The integration is `BLOCKED` in `readiness.json`. The gap is reported with what the architect must supply. **No skeleton, no dummy process, no "NOT IMPLEMENTED" shapes.** |
+| Connection properties, credentials, endpoints, hosts, queue/topic names, environment values, process-property values | **Built.** Value is `<PLACEHOLDER_*>` (via `placeholder_registry.record`), set later as environment extensions through the Platform API (`boomi_platform.py extensions`). |
+| A detail of a well-known application (Salesforce object, SAP BAPI / IDoc, ServiceNow table, ...; `scripts/known_apps.py`) | **Looked up first**, in the local Boomi references, then the vendor's and Boomi's official documentation on the web. Found: used, with the source recorded. Not found: treated as missing logic (next row). |
+| Source/target system, input/output data contract, the business logic of a step, a called service that isn't available, mapping rules | **Built with a placeholder process** in that step's place, with a note, and the rest of the integration is built, as long as no more than the C22 share (default 50%) of the integration's logic is unknown. |
+| Most of an integration's logic (above C22), or there is nothing to put a placeholder in (no source, unreachable flow, no business logic found) | **Not built.** The integration is `BLOCKED` in `readiness.json` and reported with what the architect must supply. |
+| Trigger | **Built** as `MAIN_` with its Passthrough start; no listener or schedule until the trigger is supplied. |
 
-`build_readiness.py` classifies every gap. Blockers are resolved only with information the
-architect supplies (`MODIFY PLAN`), never by default. A process that cannot be built completely
-is reported, not stubbed. Everything else follows the standard defaults in §8.
+`build_readiness.py` classifies every gap and works out each integration's unknown-logic share.
+Missing logic is never guessed: it is a named, tracked placeholder process or, when most of an
+integration is unknown, a blocked integration. **No unnamed skeleton, no dummy process, no
+"NOT IMPLEMENTED" shapes.** The architect replaces a placeholder by supplying the information
+(`MODIFY PLAN: <gap> <information>`), keeps a gap blocking (`MODIFY PLAN: <gap> block`), changes
+the threshold (`MODIFY PLAN: C22 70%`) or forces placeholders on a mostly-unknown integration
+(`MODIFY PLAN: <gap> placeholder`). Everything else follows the standard defaults in §8.
 
-**Placeholder process (architect override only).** When the architect wants the pipeline built
-before a blocker's logic is known, `MODIFY PLAN: <gap id> placeholder` builds the integration
-with a `PLACEHOLDER_<Subject>_<gap id>` subprocess in the missing step's place
-(`scripts/placeholder_process.py`):
+**Placeholder process.** A `PLACEHOLDER_<Subject>_<gap id>` subprocess in the missing step's
+place (`scripts/placeholder_process.py`), built automatically under C22 or at the architect's
+request:
 - Passthrough start, Try/Catch, a `[PLACEHOLDER-PROCESS]` Notify naming the gap, then an
   Exception (`fail`, the default) or Return Documents (`passthrough`). The catch path re-throws.
 - Its "Done" return path is wired into the caller, so only the subprocess changes when the real
   logic arrives.
+- Its description carries the note: what it stands in for, and whether it was automatic.
+- A checkpoint's placeholder passes documents through (the recovery is redesigned); others raise
+  the error.
 - It is recorded in `placeholders.json` and refused for PROD by `/deploy`.
-- It is never created unasked.
+- It exists only for a gap listed in `readiness.json`; no other stub is ever built.
 
 ## 2. Modular structure
 
@@ -174,7 +183,10 @@ the behaviour; `MODIFY PLAN: <id> <change>` overrides any of them, for all integ
 | C18 | Connectors and mapping | all | HTTP Client for REST / HTTP; Marketplace connector when one exists; one Map per input message |
 | C19 | Naming | all | §6 |
 | C20 | Trigger type unknown | those integrations | The event / listener defaults (C07, C11) |
-| C21 | Unknown values | all | `<PLACEHOLDER_*>`, set later by environment extensions |
+| C21 | Unknown values | all | `<PLACEHOLDER_*>`, set later as environment extensions through the Platform API (`/deploy` step 6a) |
+| C22 | Missing logic | all | Built as placeholder processes with notes; an integration is blocked only when more than 50% of its logic is unknown. Well-known applications are looked up in official documentation first |
 | G… | Review items | as listed | Standard handling per category (`build_readiness.DEFAULT_HANDLING`), e.g. custom code translated per the source guide, health endpoints dropped |
 | G… | Project-wide gaps | all integrations | Applied to every integration until `MODIFY PLAN: G… applies to MAIN_x` narrows it |
-| G… | Blockers | as listed | **Not defaulted.** Listed as "Not built - information needed"; `MODIFY PLAN: <G-id> placeholder` builds it around a placeholder process instead |
+| G… | Documentation lookups | as listed | Done by Copilot in `/analyze`; `APPROVE PLAN` waits until none is pending |
+| G… | Missing logic | as listed | Placeholder process (C22), listed under "Built with a placeholder process"; `MODIFY PLAN: <G-id> block` keeps it blocking |
+| G… | Blockers | as listed | **Not defaulted.** Listed as "Not built"; `MODIFY PLAN: <G-id> <information>` resolves it, `MODIFY PLAN: <G-id> placeholder` forces a placeholder |

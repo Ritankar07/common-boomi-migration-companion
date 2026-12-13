@@ -50,7 +50,7 @@ PLACEHOLDER_KINDS = {
     "ENVIRONMENT_VALUE": "<PLACEHOLDER_ENVIRONMENT_VALUE>",
     # Connection-level values only. Unknown PROCESS LOGIC is never a placeholder value: it is a
     # BLOCKER reported by build_readiness.py and the integration is not built, unless the
-    # architect overrides it with MODIFY PLAN: <gap> placeholder (kind PLACEHOLDER_PROCESS).
+    # gap is built as a placeholder process (automatic under C22, or MODIFY PLAN) (kind PLACEHOLDER_PROCESS).
     "CONNECTOR": "<PLACEHOLDER_CONNECTOR>",
     # A whole placeholder subprocess the architect requested in place of missing logic
     # (scripts/placeholder_process.py). Must be replaced before PROD.

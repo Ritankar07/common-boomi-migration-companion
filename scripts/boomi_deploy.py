@@ -71,9 +71,20 @@ def main() -> int:
     if result["verified"]:
         print(f"[OK] Deployment verified for component {args.component_id} to environment {args.environment}")
         return 0
-    else:
-        print(f"[FAIL] Deployment not verified (initial HTTP {result['initial_status_code']}). Check the AtomSphere UI.")
-        return 1
+    print(f"[FAIL] Deployment not verified (initial HTTP {result['initial_status_code']}).")
+    # Report what the Platform API shows instead of sending anyone to the UI.
+    try:
+        import boomi_platform as bp
+        rows = bp.deployments(bp.Platform(), args.component_id, args.environment)
+        if rows:
+            print("       Active deployments found by the DeployedPackage query:")
+            for r in rows:
+                print(f"       - {r['deploymentId']}  package {r['packageVersion']}  deployed {r['deployedDate']}")
+        else:
+            print("       The DeployedPackage query shows no active deployment of this component in that environment.")
+    except Exception as e:  # noqa: BLE001  (diagnostics only; the deploy result stays FAIL)
+        print(f"       Deployment query failed: {e}")
+    return 1
 
 
 if __name__ == "__main__":

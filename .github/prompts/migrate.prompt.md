@@ -33,14 +33,14 @@ auditing, built from the approved blueprint, not a mechanical translation.
 - **The approved plan is final.** `/migrate` never sends the architect back to
   `/migration-plan` and never re-asks plan questions. Source-coverage issues are reported as
   warnings only.
-- **Build only what is fully known.** Build the components that `MigrationPlan/readiness.json`
+- **Build what the plan approved.** Build the components that `MigrationPlan/readiness.json`
   lists as `buildable`, plus REVIEW components the architect accepted. **Never** generate a
-  skeleton, a dummy process, a stub subprocess or a "NOT IMPLEMENTED"/"TODO" shape for a
-  BLOCKED integration or for missing logic. Blocked integrations are reported, with their gap
-  ids, in the validation report.
-- **Placeholder processes (architect override only).** A gap the architect overrode with
-  `MODIFY PLAN: <G-id> placeholder` is listed in `readiness.json` → `placeholder_processes`.
-  Build exactly those, and only those, with the script (never by hand):
+  skeleton, a dummy process, a stub subprocess or a "NOT IMPLEMENTED"/"TODO" shape of your own,
+  and nothing at all for a BLOCKED integration (most of its logic unknown). Blocked integrations
+  are reported, with their gap ids, in the validation report.
+- **Placeholder processes.** Missing logic in a buildable integration is listed in
+  `readiness.json` → `placeholder_processes` (automatic under C22, or requested with
+  `MODIFY PLAN`). Build exactly those, and only those, with the script (never by hand):
   `python scripts/placeholder_process.py build --flow-name <folder>` (it writes
   `processes/PLACEHOLDER_<Subject>_<G-id>.xml` into the folder that owns it and records it in
   `placeholders.json`). In the calling `MAIN_` / `Common_` process, put the Process Call at the
@@ -227,15 +227,16 @@ auditing, built from the approved blueprint, not a mechanical translation.
 ## When this command asks the architect something
 
 Never for plan-level information: missing values are placeholders, and missing logic is a
-reported blocker listed in the plan's considerations. The only exception is a technical
+placeholder process (or, when most of an integration is unknown, a reported blocked integration)
+listed in the plan's considerations. The only exception is a technical
 blocker that no placeholder can cover (Boomi credentials in `.env` are absent, or
 `handlers.json` is missing). Report it and stop. Don't ask design questions and don't route
 back to `/migration-plan`.
 
 ## Notes
 - RED items are never generated as stubs. If the plan resolved their design they are built
-  completely. Otherwise the integration is BLOCKED and reported, unless the architect asked for
-  a placeholder process for that gap.
+  completely. Otherwise the gap is a placeholder process, or the integration is BLOCKED and
+  reported when most of its logic is unknown.
 - `/migrate` pushes automatically as part of this pipeline — that's what makes real
   componentIds available for cross-referencing. `/push` is for the separate, ad-hoc case
   (something failed here, or was hand-edited afterward via `/pull-component`/`/mapping`).

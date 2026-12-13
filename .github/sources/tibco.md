@@ -49,7 +49,7 @@ Run `python scripts/tibco_parser.py <project> --outline [--json]`.
 | `mappings` | Mapper / activity input bindings: `xsl:value-of` / `copy-of` select → target element path, with `for-each` loop context and `if` / `when` conditions (BW 6 escaped `inputBinding` expressions are parsed too). Each activity's own bindings only |
 | `steps[].config` | `tibco_activity_type`, Boomi target, `config` (SQL statement, destination, URL / path, HTTP method, file name, operation, timer interval, timeout), `resources`, `resource_kinds`, `database_vendor`. Credentials are never included |
 | `contracts` | Schema files, service descriptors, and each process's input / output |
-| gaps | **BLOCKERs:**<br>• a mapper with no bindings;<br>• an unknown plugin activity;<br>• a Call Process outside the project;<br>• a checkpoint.<br>**REVIEW:** Java activities, OS / engine commands, ActiveEnterprise adapters, shared / job variables, spawned Call Process.<br>**Placeholders:** shared resources and global variables |
+| gaps | **Missing logic** (placeholder process, or blocked when most of the integration is unknown):<br>• a mapper with no bindings;<br>• an unknown plugin activity (looked up first when it fronts SAP, Salesforce, ...);<br>• a Call Process outside the project;<br>• a checkpoint (pass-through placeholder, recovery redesigned).<br>**REVIEW:** Java activities, OS / engine commands, ActiveEnterprise adapters, shared / job variables, spawned Call Process.<br>**Placeholders:** shared resources and global variables |
 
 ## TIBCO construct → Boomi target (DRAFT)
 
@@ -80,7 +80,7 @@ Run `python scripts/tibco_parser.py <project> --outline [--json]`.
 | ActiveEnterprise adapter activities (`plugin.ae.*`) | The matching Boomi connector (SAP, Siebel, …) | Check `/marketplace` |
 | Null / Empty / internal start-end | Nothing (outline only) | |
 | Global variables (`*.substvar`) | Process properties | Values `<PLACEHOLDER_PROCESS_PROPERTY_VALUE>` |
-| Unrecognised/custom plugin activity | — | BLOCKER until its behaviour is described |
+| Unrecognised/custom plugin activity | — | Looked up first when it fronts a well-known application (SAP, Salesforce, ...); otherwise a placeholder process until its behaviour is described |
 
 **Risk hotspots**: Java activities, checkpoints and transactional/XA groups, custom plugins,
 dynamic Call Process targets, shared pipeline/process-variable state, and BW5 process
@@ -111,7 +111,8 @@ the overall tier is the **worst** dimension.
   integrations** become `Common_<name>` subprocesses (built once, shared dependency).
 - Build order: common subprocesses first, then MAIN processes.
 - Recursive processes, orphan cycles and Call Process targets outside the project get
-  a BLOCKER gap-report entry; the affected integration isn't built until it is resolved.
+  a gap-report entry: a placeholder process in its place, or a blocked integration when most
+  of its logic is unknown (C22); recursion has no step to stand in for and blocks.
 - Traceability: every source process/activity maps to its Boomi component
   (`service_to_component`).
 
@@ -154,15 +155,24 @@ better solution (e.g. collapse chains of Mapper/Assign activities into one Map, 
 Wait/Notify with Boomi-native flow control, turn transition spaghetti into Decision/Route),
 and state each redesign and why for architect review. Preserve business behavior.
 
-## Missing values → placeholders; missing logic → BLOCKER (no skeletons)
+## Missing values → placeholders; missing logic → placeholder process or BLOCKER (no skeletons)
 
 - **Placeholder** (built, tracked via `scripts/placeholder_registry.py`): shared-resource endpoints and credentials, global-variable (.substvar) values.
-- **BLOCKER** (integration not built, gap reported for the architect): Call Process targets outside the project, unrecognised plugin activities, checkpoint/XA redesign without an agreed approach, missing schemas.
+- **Missing logic** (gap reported for the architect): Call Process targets outside the project, unrecognised plugin activities, checkpoint/XA redesign without an agreed approach, missing schemas.
+  Each is built as a `PLACEHOLDER_<Subject>_<gap id>` **placeholder process** with a note in the
+  missing step's place, and the rest of the integration is built (C22). The integration is not
+  built only when most of its logic is unknown (above C22, default 50%) or there is nothing to
+  put a placeholder in. A gap about a well-known application (Salesforce, SAP, ServiceNow, ...)
+  is first looked up in the official vendor and Boomi documentation in `/analyze`.
   `build_readiness.py` classifies them, and `/migration-plan` lists what is needed. Nothing is
   generated as a skeleton, dummy process or stub on Copilot's initiative. Never guess, never
   fabricate.
-- **Placeholder process** (architect override): `MODIFY PLAN: <gap id> placeholder` builds the
-  integration now, with a `PLACEHOLDER_<Subject>_<gap id>` subprocess where the missing logic
-  belongs, e.g. `PLACEHOLDER_GetPrice_G1a2b3c` for a Call Process into a library that isn't in
+- **Placeholder process** (automatic under C22, or `MODIFY PLAN: <gap id> placeholder` for a
+  mostly-unknown integration): a `PLACEHOLDER_<Subject>_<gap id>` subprocess where the missing
+  logic belongs, e.g. `PLACEHOLDER_GetPrice_G1a2b3c` for a Call Process into a library that isn't in
   the folder. It raises an error naming the gap until replaced, or passes documents through
-  with `placeholder passthrough`. `/deploy` refuses PROD while it remains.
+  with `placeholder passthrough` (automatic for a checkpoint). `/deploy` refuses PROD while it remains.
+- **SAP, Salesforce and other adapter / plugin activities**: the TIBCO palette activity is
+  unknown to the parser, but the application interface behind it is published. `/analyze` looks
+  it up (function module / IDoc, object, operation) in the Boomi for SAP / Salesforce references
+  and the vendor's documentation before it is treated as missing logic.

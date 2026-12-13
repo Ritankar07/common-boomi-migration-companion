@@ -46,12 +46,18 @@ redesign guidance and placeholder rules. Never apply another platform's guide.
      unrecognised node types.
    `iib_scorer.py` is still available per artifact.
 
-   **webMethods** (`source_type == "webmethods"`): `scripts/webmethods_parser.py <pkg> --outline`
+   **webMethods** (`source_type == "webmethods"`): `scripts/webmethods_parser.py <folder> --outline`
+   on the project folder, not one package. It finds **every package** inside (a single package,
+   an IS `packages` folder, a repository such as `assets/IS/Packages/<Pkg>`, or package / ABE
+   composite ZIPs), skips product packages (`Wm*`), and parses them into **one call graph**, so
+   flows in a common / utility / framework package that other packages call become `Common_`
+   subprocesses, not gaps. It reads `manifest.v3` as XML (startup services, `requires`),
    inventories **every node** via `node.ndf` (flow, Java, adapter service, adapter connection,
-   document type, trigger, web-service descriptor) and parses every `flow.xml` **with its
-   structure**:
-   - nesting, BRANCH switch and case labels, LOOP arrays, REPEAT count / back-off, SEQUENCE
-     exit-on (try/catch), EXIT signals and messages, disabled steps, step comments;
+   document type, messaging trigger, web-service / REST descriptor, legacy REST folder,
+   adapter notification) and parses every `flow.xml` **with its structure**:
+   - nesting, BRANCH switch and case labels, LOOP arrays, REPEAT (stored as `<RETRY>`) count /
+     back-off, SEQUENCE exit-on, TRY / CATCH / FINALLY, EXIT signals and messages, disabled
+     steps, step comments; an unknown step type is reported and its children still read;
    - the full content of every MAP: field copies, constant sets, drops and transformers,
      plus each INVOKE's input/output pipeline maps. These become real field-level IR mappings.
 
@@ -168,21 +174,49 @@ flows, missing schemas or samples. Then run
 `python scripts/coverage_verifier.py gaps --flow-name <name>` (it runs `build_readiness.py`).
 That writes `MigrationPlan/readiness.json` and `MigrationPlan/gap-report.md`, which classify
 every gap:
-- **BLOCKER**: core logic unknown (trigger, source/target system, data contract, a step's
-  business logic, mapping rules, an unavailable called service). That integration will **not**
-  be built until the architect supplies the information. No skeletons.
+- **LOOKUP**: about a well-known application (Salesforce, SAP, ServiceNow, ...: see
+  `scripts/known_apps.py`). Look it up before it can count as missing logic (next section).
+- **Missing logic** (source/target system, data contract, a step's business logic, mapping
+  rules, an unavailable called service): built as a **placeholder process** with a note in that
+  step's place, and the rest of the integration is built, while the integration's unknown logic
+  is at most the C22 threshold (default 50% of its steps). Above it, or when there is nothing to
+  put a placeholder in (no source, unreachable flow, no business logic found), the integration
+  is **BLOCKED** and not built. Missing logic is never guessed.
 - **PLACEHOLDER**: a connection property, credential, endpoint or environment value. It is built
   as `<PLACEHOLDER_*>`.
 - **REVIEW**: built with the standard handling for its category, listed as a plan consideration
-  (e.g. custom code that is present and will be translated).
+  (e.g. custom code that is present and will be translated; an unknown trigger: `MAIN_` is built
+  with no listener or schedule).
 - **INFO**: informational only.
 
-Each component is marked BUILDABLE / REVIEW / BLOCKED. Also review the parser's
-classification yourself against the source. If a finding is misclassified, or a gap the parser
-missed is visible to you, say so in the analysis report. Never quietly change a classification.
-Present the readiness table and every BLOCKER, with what the architect must supply, in the
-inventory output. `/migration-plan` lists it in the plan's considerations; the architect
-supplies it with `MODIFY PLAN`, not through questions.
+### Look up well-known applications (before anything counts as a blocker)
+Run `python scripts/build_readiness.py lookups --flow-name <name>`. For **every** gap it lists:
+1. Read the local Boomi references it names (`references/components/...`, `references/guides/...`).
+2. Read the source step's own configuration for the exact name to look up (the SAP function
+   module or IDoc type, the Salesforce object and external-ID field, the ServiceNow table, ...).
+3. Search the web for the published interface, **official sources only**: the vendor's
+   documentation domains in `official_domains` and Boomi's documentation. Use your web search
+   tool if this chat has one (the `queries` are ready to use); otherwise `#fetch` the `pages` it
+   lists and follow their links. Never use a blog, forum, Q&A site or another vendor's page.
+4. Record the result, one command per gap:
+   ```
+   python scripts/build_readiness.py lookup --flow-name <name> --gap G… --found "<what the documentation says: operation, object / function, fields, paging, errors>" --source <official URL> [--source references/<file>]
+   python scripts/build_readiness.py lookup --flow-name <name> --gap G… --not-found --searched "<queries and pages checked>"
+   ```
+   Found: the gap is RESOLVED and the plan uses the details, with the source shown. Not found:
+   it becomes missing logic (placeholder process, or blocked if most of the integration is
+   unknown). The script refuses a source that isn't official documentation.
+Only the published interface of a standard application is looked up. The project's own logic
+(its custom code, its own subprocesses, its business rules) is never taken from the web.
+`APPROVE PLAN` is not possible while a lookup is pending.
+
+Each component is marked BUILDABLE / REVIEW / LOOKUP / BLOCKED, with its unknown-logic share in
+the gap report. Also review the parser's classification yourself against the source. If a
+finding is misclassified, or a gap the parser missed is visible to you, say so in the analysis
+report. Never quietly change a classification. Present the readiness table, the lookups (found,
+with sources; not found), every placeholder process with what it stands in for, and every
+blocked integration with what the architect must supply. `/migration-plan` lists them in the
+plan's considerations; the architect changes them with `MODIFY PLAN`, not through questions.
 
 ## Persist the IR
 For every analyzed item save its IR to `.migration-staging/<plan-key>/MigrationPlan/source-ir.json` (plan key = `python scripts/output_layout.py plan-key --source-id <id>`: the project short name, or the interface name for a standalone interface; nothing is written under `migration-output/` before `/migrate` Step 0)

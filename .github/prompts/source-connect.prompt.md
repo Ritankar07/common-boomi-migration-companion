@@ -73,9 +73,13 @@ plan, where the architect can change it with `MODIFY PLAN`.
    **webMethods** — `manifest.v3` (package identity/dependencies), `ns/**/node.ndf` /
    `node.idf` (element metadata/signatures), `ns/**/flow.xml` (FLOW service steps),
    `ns/**/java.frag` + `code/source` (Java services), IS document types/WSDL/XSD/DTD,
-   adapter/messaging/security config. Uses `scripts/webmethods_parser.py`. Prefer a complete
-   package directory over hand-picked files — `manifest.v3` and cross-namespace references
-   make dependencies essential.
+   adapter/messaging/security config. Uses `scripts/webmethods_parser.py`. The subfolder can
+   be one package, several packages (include the common / utility packages the integrations
+   call), an IS `packages` folder, a repository (`assets/IS/Packages/<Pkg>`) or package ZIPs;
+   every package inside is found. Prefer complete packages over hand-picked files:
+   `manifest.v3` `requires` and cross-package INVOKEs make dependencies essential. Scheduled
+   tasks are not in packages: ask the architect how each entry service is started only if
+   `/analyze` can't tell.
 
    **Celigo** — `integration.json` (container), `flows/*.json`, `exports/*.json`,
    `imports/*.json`, `connections/*.json` (sanitized), `scripts/*.js` (JavaScript hooks),
@@ -94,7 +98,8 @@ plan, where the architect can change it with `MODIFY PLAN`.
    data-mapping files it refers to; start from `templates/tdd-input-template.md`) describing integrations, systems, data contracts,
    process flows and mappings. There is no legacy code: the TDD is the requirement. Uses
    `scripts/tdd_parser.py`. Tell the architect that gaps in the TDD are reported (missing
-   logic is a BLOCKER; missing connection values become placeholders).
+   logic becomes a placeholder process with a note, or blocks the integration when most of it is
+   unknown; missing connection values become placeholders).
 
    **Java / .NET / Python microservice** — Java/Kotlin (`pom.xml` / `build.gradle`, Spring Boot,
    JAX-RS), C# (`*.csproj`, ASP.NET Core controllers / minimal APIs, BackgroundService, Azure

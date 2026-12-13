@@ -116,10 +116,15 @@ Every process gets the production pattern in `.github/boomi-production-standards
 
 `process_quality.py` enforces this before push.
 
-## Missing values → placeholders; missing logic → BLOCKER (no skeletons)
+## Missing values → placeholders; missing logic → placeholder process or BLOCKER (no skeletons)
 
 - **Placeholder** (built and tracked via `scripts/placeholder_registry.py`): base URLs, hosts,
   connection strings, credentials, API keys, queue / topic names and other config values.
-- **BLOCKER** (the integration is not built and the gap is reported): business logic outside
+- **Missing logic** (gap reported for the architect): business logic outside
   the repo, unknown request/response structures, unnamed target systems, RED patterns.
+  Each is built as a `PLACEHOLDER_<Subject>_<gap id>` **placeholder process** with a note in the
+  missing step's place, and the rest of the integration is built (C22). The integration is not
+  built only when most of its logic is unknown (above C22, default 50%) or there is nothing to
+  put a placeholder in. A gap about a well-known application (Salesforce, SAP, ServiceNow, ...)
+  is first looked up in the official vendor and Boomi documentation in `/analyze`.
   Nothing is generated as a skeleton, dummy process or stub. Never guess, never fabricate.

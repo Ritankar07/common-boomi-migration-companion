@@ -150,6 +150,8 @@ is git-ignored, and the workspace settings make Copilot ask before editing it.
 | `BOOMI_API_URL`, `BOOMI_USERNAME`, `BOOMI_API_TOKEN` (raw, not base64), `BOOMI_ACCOUNT_ID` | Before `/migration-plan` (handler check) and anything that talks to Boomi |
 | `BOOMI_TARGET_FOLDER`, `BOOMI_ENVIRONMENT_ID_STG`, `BOOMI_ENVIRONMENT_ID_PROD`, `BOOMI_TEST_ATOM_ID` | Before `/migrate`, `/push`, `/deploy` |
 | `ERROR_HANDLER_*`, `AUDIT_HANDLER_*`, `HANDLER_PROPERTY_MAP`, `CORRELATION_ID_SOURCE` | Common error / audit handlers (below) |
+| `BOOMI_SHARED_SERVER_URL_STG`, `BOOMI_SHARED_SERVER_USER`, `BOOMI_SHARED_SERVER_TOKEN` | Only for `/unittest --run` on API / listener integrations |
+| `EXT_<COMPONENT>_<FIELD>` | Secret environment-extension values set by `/deploy` (names listed in `extension-values.<env>.json`) |
 | `CONFLUENCE_*` | Only for `/document --confluence` |
 
 Source folders are **not** configured here. Sources live inside the repo and are chosen per
